@@ -123,9 +123,12 @@ const snap = {
     };
     const results = { ...catalog, total: 1, mods: [mod] };
     update(results);
+    assert.equal(get("SkinModDetailPane").visible, false);
+    assert.equal(get("SkinModDetailPane").children.length, 0);
     assert.deepEqual(cardIds(), ["SkinModCard_605150"]);
     assert.ok(get("SkinModCard_605150").tree().some(p => p.image === mod.thumbnailVtex));
     click("SkinModCard_605150");
+    assert.equal(get("SkinModDetailPane").visible, true);
     click("SkinModDownloadBtn");
     assert.deepEqual(messages.at(-1), { cmd: "download", mod: mod.id, file: 1628591 });
     update({ ...results, downloads: [{
@@ -133,6 +136,23 @@ const snap = {
     }] });
     click("SkinModApplyBtn");
     assert.deepEqual(messages.at(-1), { cmd: "select", category: 33306, mod: mod.id, file: 1628591, variant: 0 });
+
+    click("SkinModTabInstalled");
+    const box = get("SkinModHeroFilterBox");
+    assert.equal(box.visible, true);
+    assert.ok(parseInt(box.style.width) >= 210 && parseInt(box.style.minWidth) >= 210);
+    assert.ok(box.tree().some(p => p.visible && p.text === "Поиск по герою или скину"));
+    update({ ...catalog, downloads: [
+        { category: 33306, mod: mod.id, file: 1628591, name: "Coatless", variants: [] },
+        { category: 33307, mod: 77, file: 78, name: "Other", variants: [] }
+    ] });
+    for (const query of ["abrams", "COATLESS", ""]) {
+        filter.text = query;
+        filter.events.ontextentrychange();
+        const rows = get("SkinModInstalledView").tree();
+        assert.ok(rows.some(p => p.text === "Coatless"));
+        assert.equal(rows.some(p => p.text === "Other"), !query);
+    }
 }
 
 {

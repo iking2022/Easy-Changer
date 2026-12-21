@@ -604,8 +604,9 @@ inline constexpr const char kScriptPart2[] = R"SKINMOD_JS(
     spacer(tools);
 
     function searchField(id) {
-        var box = makePanel(tools, "", {
-            width: "322px", maxWidth: "26%", height: "38px", backgroundColor: PAL.card, border: LINE,
+        // A percentage max-width can collapse beside the fill-parent-flow spacer in Panorama.
+        var box = makePanel(tools, id + "Box", {
+            width: "300px", minWidth: "210px", height: "38px", backgroundColor: PAL.card, border: LINE,
             padding: "0px 9px", borderRadius: "9px", flowChildren: "right", verticalAlign: "center"
         });
         icon(box, ICON.search, "19px", PAL.muted);
@@ -743,7 +744,7 @@ inline constexpr const char kScriptPart3[] = R"SKINMOD_JS(
         width: "100%", height: FILL, flowChildren: "right"
     });
     var detailPane = makePanel(catalogSection, "SkinModDetailPane", {
-        width: "418px", maxWidth: "34%", height: "100%", flowChildren: "down", overflow: "squish scroll",
+        width: "34%", height: "100%", flowChildren: "down", overflow: "squish scroll",
         backgroundColor: PAL.card, border: LINE, borderRadius: "12px", marginRight: "16px", padding: "16px"
     });
     var modGridPane = scrollingList(catalogSection, "SkinModModGridPane");
@@ -824,7 +825,7 @@ inline constexpr const char kScriptPart3[] = R"SKINMOD_JS(
             var heroes = state.tab === "heroes";
             var skies = state.tab === "skyboxes";
             pageTitle.text = heroes ? "Выбор героя" : skies ? "Скайбоксы" : "Установленные";
-            listSearch.hint.text = heroes ? "Поиск героя" : skies ? "Поиск скайбокса" : "Поиск по названию";
+            listSearch.hint.text = heroes ? "Поиск героя" : skies ? "Поиск скайбокса" : "Поиск по герою или скину";
             listSearch.hint.visible = !listSearch.input.text;
             listSort.__label.text = ["Имя А–Я", "Имя Я–А", "Больше скинов"][state.listOrder];
             setIconTile(listSort.__icon, state.listOrder ? ICON.desc : ICON.asc);
@@ -994,7 +995,8 @@ inline constexpr const char kScriptPart4[] = R"SKINMOD_JS(
             } else if (!mods.length) {
                 emptyLabel(modGridPane, snap.loading ? "Загрузка скинов…" : "Скины не найдены");
             } else {
-                grid(modGridPane, mods, 3, mods.length <= 6 ? "300px" : "194px", function (cell, mod) {
+                var columns = findMod(snap, state.selectedModId) || mods.length <= 6 ? 3 : 4;
+                grid(modGridPane, mods, columns, mods.length <= 6 ? "300px" : "194px", function (cell, mod) {
                     var selected = mod.id === state.selectedModId;
                     var applied = !!active && active.mod === mod.id;
                     var card = cardButton(cell, "SkinModCard_" + mod.id, selected || applied, function () {
@@ -1093,7 +1095,6 @@ inline constexpr const char kScriptPart4[] = R"SKINMOD_JS(
     function renderDetailPane(force) {
         var snap = state.snap || {};
         var heroId = state.activeHeroId;
-        var hero = findHero(snap, heroId);
         var mod = isCurrentCatalog(heroId) ? findMod(snap, state.selectedModId) : null;
         var choice = (snap.choices || {})[heroId];
         var files = mod && mod.files ? mod.files : [];
@@ -1111,30 +1112,15 @@ inline constexpr const char kScriptPart4[] = R"SKINMOD_JS(
         var dl = file ? findDownload(snap, mod.id, file.id) : null;
         var variants = dl && dl.variants ? dl.variants : [];
         if (state.selectedVariantIdx >= variants.length) state.selectedVariantIdx = 0;
-        var key = JSON.stringify([hero, mod, choice, dl, snap.working, snap.atlasReady,
+        var key = JSON.stringify([heroId, mod, choice, dl, snap.working,
             state.selectedFileId, state.selectedVariantIdx, state.screenshotIdx,
             state.fileDropdownOpen, state.variantDropdownOpen]);
         if (!force && key === state.keys.detail) return;
         state.keys.detail = key;
         clearChildren(detailPane);
         clearChildren(fileActions);
-        if (!mod) {
-            if (!hero) return;
-            var center = makePanel(detailPane, "", {
-                height: "100%", width: "100%", flowChildren: "down"
-            });
-            makePanel(center, "", { height: FILL, width: "1px" });
-            var frame = makePanel(center, "", {
-                width: "256px", height: "256px", horizontalAlign: "center"
-            });
-            portrait(frame, hero, "256px");
-            makeLabel(center, "", hero.name, {
-                color: PAL.text, fontSize: "21px", fontWeight: "bold",
-                marginTop: "24px", horizontalAlign: "center"
-            });
-            makePanel(center, "", { height: FILL, width: "1px" });
-            return;
-        }
+        detailPane.visible = !!mod;
+        if (!mod) return;
 
         renderScreenshots(mod);
         makeLabel(detailPane, "", mod.name, {
