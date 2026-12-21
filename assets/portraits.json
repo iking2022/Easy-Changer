@@ -1,0 +1,246 @@
+{
+  "1": [
+    "panorama/images/heroes/inferno_sm_psd.vtex",
+    "panorama/images/heroes/inferno_sm_png.vtex"
+  ],
+  "2": [
+    "panorama/images/heroes/gigawatt_sm_psd.vtex",
+    "panorama/images/heroes/gigawatt_sm_png.vtex"
+  ],
+  "3": [
+    "panorama/images/heroes/hornet_sm_png.vtex",
+    "panorama/images/heroes/hornet_sm_psd.vtex"
+  ],
+  "4": [
+    "panorama/images/heroes/spectre_sm_psd.vtex",
+    "panorama/images/heroes/spectre_sm_png.vtex"
+  ],
+  "6": [
+    "panorama/images/heroes/bull_sm_psd.vtex",
+    "panorama/images/heroes/bull_sm_png.vtex"
+  ],
+  "7": [
+    "panorama/images/heroes/wraith_sm_psd.vtex",
+    "panorama/images/heroes/wraith_sm_png.vtex"
+  ],
+  "8": [
+    "panorama/images/heroes/engineer_sm_psd.vtex",
+    "panorama/images/heroes/engineer_sm_png.vtex"
+  ],
+  "10": [
+    "panorama/images/heroes/chrono_sm_psd.vtex",
+    "panorama/images/heroes/chrono_sm_png.vtex"
+  ],
+  "11": [
+    "panorama/images/heroes/sumo_sm_psd.vtex",
+    "panorama/images/heroes/sumo_sm_png.vtex"
+  ],
+  "12": [
+    "panorama/images/heroes/kelvin_sm_psd.vtex",
+    "panorama/images/heroes/kelvin_sm_png.vtex"
+  ],
+  "13": [
+    "panorama/images/heroes/haze_sm_psd.vtex",
+    "panorama/images/heroes/haze_sm_png.vtex"
+  ],
+  "14": [
+    "panorama/images/heroes/astro_sm_psd.vtex",
+    "panorama/images/heroes/astro_sm_png.vtex"
+  ],
+  "15": [
+    "panorama/images/heroes/bebop_sm_psd.vtex",
+    "panorama/images/heroes/bebop_sm_png.vtex"
+  ],
+  "16": [
+    "panorama/images/heroes/nano_sm_psd.vtex",
+    "panorama/images/heroes/nano_sm_png.vtex"
+  ],
+  "17": [
+    "panorama/images/heroes/archer_sm_psd.vtex",
+    "panorama/images/heroes/archer_sm_png.vtex"
+  ],
+  "18": [
+    "panorama/images/heroes/digger_sm_psd.vtex",
+    "panorama/images/heroes/digger_sm_png.vtex"
+  ],
+  "19": [
+    "panorama/images/heroes/shiv_sm_psd.vtex",
+    "panorama/images/heroes/shiv_sm_png.vtex"
+  ],
+  "20": [
+    "panorama/images/heroes/tengu_sm_psd.vtex",
+    "panorama/images/heroes/tengu_sm_png.vtex"
+  ],
+  "21": [
+    "panorama/images/heroes/kali_sm_psd.vtex",
+    "panorama/images/heroes/kali_sm_png.vtex"
+  ],
+  "25": [
+    "panorama/images/heroes/warden_sm_psd.vtex",
+    "panorama/images/heroes/warden_sm_png.vtex"
+  ],
+  "27": [
+    "panorama/images/heroes/yamato_sm_psd.vtex",
+    "panorama/images/heroes/yamato_sm_png.vtex"
+  ],
+  "31": [
+    "panorama/images/heroes/lash_sm_psd.vtex",
+    "panorama/images/heroes/lash_sm_png.vtex"
+  ],
+  "35": [
+    "panorama/images/heroes/viscous_sm_psd.vtex",
+    "panorama/images/heroes/viscous_sm_png.vtex"
+  ],
+  "38": [
+    "panorama/images/heroes/gunslinger_sm_psd.vtex",
+    "panorama/images/heroes/gunslinger_sm_png.vtex"
+  ],
+  "39": [
+    "panorama/images/heroes/yakuza_sm_psd.vtex",
+    "panorama/images/heroes/yakuza_sm_png.vtex"
+  ],
+  "46": [
+    "panorama/images/heroes/genericperson_sm_psd.vtex",
+    "panorama/images/heroes/genericperson_sm_png.vtex"
+  ],
+  "48": [
+    "panorama/images/heroes/wrecker_sm_psd.vtex",
+    "panorama/images/heroes/wrecker_sm_png.vtex"
+  ],
+  "49": [
+    "panorama/images/heroes/rutger_sm_psd.vtex",
+    "panorama/images/heroes/rutger_sm_png.vtex"
+  ],
+  "50": [
+    "panorama/images/heroes/synth_sm_psd.vtex",
+    "panorama/images/heroes/synth_sm_png.vtex"
+  ],
+  "51": [
+    "panorama/images/heroes/thumper_sm_psd.vtex",
+    "panorama/images/heroes/thumper_sm_png.vtex"
+  ],
+  "52": [
+    "panorama/images/heroes/mirage_sm_psd.vtex",
+    "panorama/images/heroes/mirage_sm_png.vtex"
+  ],
+  "53": [
+    "panorama/images/heroes/slork_sm_psd.vtex",
+    "panorama/images/heroes/slork_sm_png.vtex"
+  ],
+  "54": [
+    "panorama/images/heroes/cadence_sm_psd.vtex",
+    "panorama/images/heroes/cadence_sm_png.vtex"
+  ],
+  "55": [
+    "panorama/images/heroes/targetdummy_sm_psd.vtex",
+    "panorama/images/heroes/targetdummy_sm_png.vtex"
+  ],
+  "58": [
+    "panorama/images/heroes/kali_sm_psd.vtex",
+    "panorama/images/heroes/kali_sm_png.vtex"
+  ],
+  "59": [
+    "panorama/images/heroes/vandal_sm_psd.vtex",
+    "panorama/images/heroes/vandal_sm_png.vtex"
+  ],
+  "60": [
+    "panorama/images/heroes/magician_sm_psd.vtex",
+    "panorama/images/heroes/magician_sm_png.vtex"
+  ],
+  "61": [
+    "panorama/images/heroes/trapper_sm_psd.vtex",
+    "panorama/images/heroes/trapper_sm_png.vtex"
+  ],
+  "62": [
+    "panorama/images/heroes/operative_sm_psd.vtex",
+    "panorama/images/heroes/operative_sm_png.vtex"
+  ],
+  "63": [
+    "panorama/images/heroes/vampirebat_sm_psd.vtex",
+    "panorama/images/heroes/vampirebat_sm_png.vtex"
+  ],
+  "64": [
+    "panorama/images/heroes/drifter_sm_psd.vtex",
+    "panorama/images/heroes/drifter_sm_png.vtex"
+  ],
+  "65": [
+    "panorama/images/heroes/priest_sm_psd.vtex",
+    "panorama/images/heroes/priest_sm_png.vtex"
+  ],
+  "66": [
+    "panorama/images/heroes/frank_sm_psd.vtex",
+    "panorama/images/heroes/frank_sm_png.vtex"
+  ],
+  "67": [
+    "panorama/images/heroes/bookworm_sm_psd.vtex",
+    "panorama/images/heroes/bookworm_sm_png.vtex"
+  ],
+  "68": [
+    "panorama/images/heroes/hornet_sm_png.vtex",
+    "panorama/images/heroes/hornet_sm_psd.vtex"
+  ],
+  "69": [
+    "panorama/images/heroes/doorman_sm_psd.vtex",
+    "panorama/images/heroes/doorman_sm_png.vtex"
+  ],
+  "70": [
+    "panorama/images/heroes/skyrunner_sm_psd.vtex",
+    "panorama/images/heroes/skyrunner_sm_png.vtex"
+  ],
+  "71": [
+    "panorama/images/heroes/swan_sm_psd.vtex",
+    "panorama/images/heroes/swan_sm_png.vtex"
+  ],
+  "72": [
+    "panorama/images/heroes/punkgoat_sm_psd.vtex",
+    "panorama/images/heroes/punkgoat_sm_png.vtex"
+  ],
+  "73": [
+    "panorama/images/heroes/druid_sm_psd.vtex",
+    "panorama/images/heroes/druid_sm_png.vtex"
+  ],
+  "74": [
+    "panorama/images/heroes/graf_sm_psd.vtex",
+    "panorama/images/heroes/graf_sm_png.vtex"
+  ],
+  "75": [
+    "panorama/images/heroes/fortuna_sm_psd.vtex",
+    "panorama/images/heroes/fortuna_sm_png.vtex"
+  ],
+  "76": [
+    "panorama/images/heroes/necro_sm_psd.vtex",
+    "panorama/images/heroes/necro_sm_png.vtex"
+  ],
+  "77": [
+    "panorama/images/heroes/fencer_sm_psd.vtex",
+    "panorama/images/heroes/fencer_sm_png.vtex"
+  ],
+  "79": [
+    "panorama/images/heroes/familiar_sm_psd.vtex",
+    "panorama/images/heroes/familiar_sm_png.vtex"
+  ],
+  "80": [
+    "panorama/images/heroes/werewolf_sm_psd.vtex",
+    "panorama/images/heroes/werewolf_sm_png.vtex"
+  ],
+  "81": [
+    "panorama/images/heroes/unicorn_sm_psd.vtex",
+    "panorama/images/heroes/unicorn_sm_png.vtex"
+  ],
+  "83": [
+    "panorama/images/heroes/nano_sm_psd.vtex",
+    "panorama/images/heroes/nano_sm_png.vtex"
+  ],
+  "84": [
+    "panorama/images/heroes/ratking_sm_psd.vtex",
+    "panorama/images/heroes/ratking_sm_png.vtex"
+  ],
+  "85": [
+    "panorama/images/heroes/chessmaster_sm_psd.vtex",
+    "panorama/images/heroes/chessmaster_sm_png.vtex"
+  ],
+  "88": [
+    "panorama/images/heroes/baba_sm_psd.vtex",
+    "panorama/images/heroes/baba_sm_png.vtex"
+  ]
+}

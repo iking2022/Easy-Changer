@@ -1,0 +1,5 @@
+.superpowers/
+build/
+dist/
+*.pdb
+*.tmp
