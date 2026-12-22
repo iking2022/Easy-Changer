@@ -24,6 +24,7 @@
 
 #include "catalog/catalog.h"
 #include "catalog/images.h"
+#include "catalog/transfer.h"
 #include "core/paths.h"
 #include "nlohmann/json.hpp"
 
@@ -163,6 +164,37 @@ int main(int argc, char** argv) {
     fs::remove_all(tempRoot, ec);
     fs::create_directories(tempRoot, ec);
     assert(fs::exists(tempRoot));
+
+    // Archive GETs retry only transient transport failures. No network required.
+    {
+        using namespace SkinCatalog::Transfer;
+        assert(RetryWinHttp(ERROR_WINHTTP_TIMEOUT) && RetryWinHttp(ERROR_WINHTTP_CONNECTION_ERROR));
+        assert(RetryWinHttp(ERROR_WINHTTP_CANNOT_CONNECT) && RetryWinHttp(ERROR_WINHTTP_NAME_NOT_RESOLVED));
+        assert(!RetryWinHttp(ERROR_WINHTTP_SECURE_FAILURE));
+        assert(RetryStatus(408) && RetryStatus(502) && RetryStatus(503) && RetryStatus(504));
+        assert(!RetryStatus(403) && !RetryStatus(404) && !RetryStatus(429));
+        int requests = 0, waits = 0;
+        auto wait = [&](int attempt, const Interrupted&) {
+            ++waits;
+            assert(attempt == waits && attempt == requests);
+        };
+        Download([&] { if (++requests < 3) throw Interrupted("connection lost"); }, wait);
+        assert(requests == 3 && waits == 2);
+        requests = waits = 0;
+        try {
+            Download([&] { ++requests; throw Interrupted("timeout"); }, wait);
+            assert(false);
+        } catch (const Interrupted&) {
+            assert(requests == 3 && waits == 2);
+        }
+        requests = waits = 0;
+        try {
+            Download([&] { ++requests; throw std::runtime_error("invalid redirect"); }, wait);
+            assert(false);
+        } catch (const std::runtime_error&) {
+            assert(requests == 1 && waits == 0);
+        }
+    }
 
     // 1. URL domain whitelist enforcement.
     {
@@ -385,7 +417,7 @@ int main(int argc, char** argv) {
         assert(snap.is_object());
 
         for (const char* key : {"revision", "enabled", "hotkey", "hero", "page", "total", "hasMore",
-                                "loading", "working", "progress", "status", "error", "heroes",
+                                "loading", "working", "progress", "downloadBytes", "downloadTotal", "status", "error", "heroes",
                                 "mods", "downloads", "choices", "skies", "runtime"}) {
             assert(snap.contains(key));
         }

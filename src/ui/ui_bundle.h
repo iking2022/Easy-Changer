@@ -758,10 +758,19 @@ inline constexpr const char kScriptPart3[] = R"SKINMOD_JS(
     var statusDot = makePanel(footer, "", {
         width: "8px", height: "8px", borderRadius: "50%", backgroundColor: PAL.accent, verticalAlign: "center"
     });
-    var statusLabel = makeLabel(footer, "SkinModStatus", "", {
-        width: FILL, fontSize: "14px", color: PAL.muted, marginLeft: "10px", marginRight: "12px",
-        whiteSpace: "nowrap", textOverflow: "ellipsis", verticalAlign: "center"
+    var statusArea = makePanel(footer, "", {
+        width: FILL, flowChildren: "down", verticalAlign: "center", marginLeft: "10px", marginRight: "16px"
     });
+    var statusLabel = makeLabel(statusArea, "SkinModStatus", "", {
+        width: "100%", fontSize: "14px", color: PAL.muted, whiteSpace: "nowrap", textOverflow: "ellipsis"
+    });
+    var progressTrack = makePanel(statusArea, "SkinModDownloadTrack", {
+        width: "100%", height: "7px", marginTop: "7px", borderRadius: "4px", backgroundColor: "#30473c"
+    });
+    var progressFill = makePanel(progressTrack, "SkinModDownloadFill", {
+        width: "0%", height: "100%", borderRadius: "4px", backgroundColor: PAL.accent
+    });
+    progressTrack.visible = false;
     var closeHint = makeLabel(footer, "", "Esc    Свернуть", {
         color: PAL.muted, fontSize: "14px", verticalAlign: "center", marginLeft: "16px"
     });
@@ -789,6 +798,45 @@ inline constexpr const char kScriptPart3[] = R"SKINMOD_JS(
         "Disabled; restoring original hero models": "Возвращаем стандартные модели…"
     };
 
+    // Only animate while the total is unknown or we're waiting for another attempt.
+    var indeterminate = false;
+    var markerPending = false;
+    function moveMarker() {
+        markerPending = false;
+        if (!state.open || !indeterminate || !isValid(progressFill)) return;
+        var offset = 38 * (1 - Math.cos(Date.now() / 360));
+        setStyle(progressFill, "marginLeft", offset.toFixed(2) + "%");
+        markerPending = true;
+        $.Schedule(0.05, moveMarker);
+    }
+
+    function renderDownload(snap) {
+        progressTrack.visible = !!snap.working && !snap.error;
+        indeterminate = false;
+        if (!progressTrack.visible) return "";
+        var total = Number(snap.downloadTotal) || 0;
+        var received = Number(snap.downloadBytes) || 0;
+        var retry = snap.status === "Retrying download";
+        var preparing = snap.status === "Preparing skin resources";
+        var ratio = total > 0 ? received / total : Number(snap.progress) || 0;
+        ratio = preparing ? 1 : Math.max(0, Math.min(1, ratio));
+        indeterminate = retry || (!total && !ratio);
+        if (indeterminate) {
+            setStyle(progressFill, "width", "24%");
+            if (!markerPending) moveMarker();
+        } else {
+            setStyle(progressFill, "marginLeft", "0%");
+            setStyle(progressFill, "width", Number((ratio * 100).toFixed(2)) + "%");
+        }
+        if (retry) return "Повторная попытка скачивания…";
+        var text = preparing ? statusNames[snap.status] : "Скачивание";
+        if (!indeterminate) text += " · " + (ratio === 1 ? 100 : Math.min(99, Math.round(ratio * 100))) + "%";
+        if (total || received) text += " · " + (formatBytes(received) || "0 Б");
+        if (total) text += " из " + formatBytes(total);
+        if (!preparing && snap.status && snap.status.indexOf("Downloading ") === 0) text += " · " + snap.status.slice(12);
+        return text;
+    }
+
     function renderHeader(snap, inCatalog) {
         var enabled = snap.enabled !== false;
         installedCount.text = String((snap.downloads || []).length);
@@ -805,14 +853,14 @@ inline constexpr const char kScriptPart3[] = R"SKINMOD_JS(
         setStyle(switchTrack, "backgroundColor", enabled ? PAL.accent : PAL.muted);
         setStyle(knob, "horizontalAlign", enabled ? "right" : "left");
 
+        var download = renderDownload(snap);
         var status = statusNames[snap.status] || snap.status;
-        if (snap.working && snap.progress > 0) status = "Загрузка · " + Math.round(snap.progress * 100) + "%";
-        else if (status && status.indexOf("Downloading ") === 0) status = "Скачивание " + status.slice(12);
-        else if (snap.loading) status = "Загрузка каталога…";
-        else if (!enabled) status = "Скины отключены";
+        if (snap.loading) status = "Загрузка каталога…";
+        else if (!enabled) status = snap.status === "Downloaded; choose a variant and Apply"
+            ? "Скин скачан. Замена скинов отключена" : "Скины отключены";
         else if (!status && snap.runtime && !snap.runtime.ready) status = "Замена скинов недоступна";
-        statusLabel.text = snap.error || status || "Каталог загружен";
-        setStyle(statusDot, "backgroundColor", snap.error ? PAL.danger : enabled ? PAL.accent : PAL.dim);
+        statusLabel.text = snap.error || download || status || "Каталог загружен";
+        setStyle(statusDot, "backgroundColor", snap.error ? PAL.danger : enabled || download ? PAL.accent : PAL.dim);
         setStyle(statusLabel, "color", snap.error ? PAL.danger : PAL.muted);
         setStyle(footer, "height", inCatalog ? "71px" : "47px");
         actions.visible = inCatalog;
@@ -1100,6 +1148,11 @@ inline constexpr const char kScriptPart4[] = R"SKINMOD_JS(
         var files = mod && mod.files ? mod.files : [];
         var activeFile = choice && mod && choice.mod === mod.id ? choice.file : 0;
         var wantedFile = state.selectedFileId || activeFile;
+        // The first file in a profile may be an optional icon pack.
+        if (!wantedFile && mod) {
+            var cached = findDownload(snap, mod.id, 0);
+            if (cached) wantedFile = cached.file;
+        }
         var fileIndex = 0;
         for (var i = 0; i < files.length; i++) {
             if (files[i].id === wantedFile) fileIndex = i;

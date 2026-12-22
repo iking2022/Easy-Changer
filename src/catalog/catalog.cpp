@@ -10,6 +10,7 @@
 
 #include "catalog/catalog.h"
 #include "catalog/images.h"
+#include "catalog/transfer.h"
 #include "core/log.h"
 #include "nlohmann/json.hpp"
 #include "runtime/runtime.h"
@@ -18,6 +19,7 @@
 #include <array>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
@@ -372,7 +374,29 @@ std::string MD5(const fs::path& file) {
     return text.str();
 }
 
-std::vector<char> ReadHttpResponse(HINTERNET request, const fs::path& output, uint64_t expected, uint64_t limit) {
+[[noreturn]] void RequestFailed(const std::wstring& host, const char* stage, DWORD code) {
+    const std::string server = WideToUtf8(host);
+    Log::Warn("[catalog] %s %s WinHTTP %lu\n", server.c_str(), stage, code);
+    const char* reason = code == ERROR_WINHTTP_TIMEOUT ? "Истекло время ожидания" :
+                         code == ERROR_WINHTTP_NAME_NOT_RESOLVED ? "Не удалось найти сервер" :
+                         code == ERROR_WINHTTP_SECURE_FAILURE ? "Ошибка защищённого соединения" :
+                         "Ошибка соединения";
+    const std::string message = reason + std::string(" · ") + server + " · WinHTTP " + std::to_string(code);
+    if (Transfer::RetryWinHttp(code)) throw Transfer::Interrupted(message);
+    throw std::runtime_error(message);
+}
+
+std::vector<char> ReadHttpResponse(HINTERNET request, const std::wstring& host, const fs::path& output,
+                                   const File* archive, uint64_t limit) {
+    uint64_t expected = archive ? archive->bytes : 0;
+    if (archive && !expected) {
+        DWORD length = 0;
+        DWORD size = sizeof(length);
+        if (WinHttpQueryHeaders(request, WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER,
+                                nullptr, &length, &size, nullptr)) {
+            expected = length;
+        }
+    }
     if (expected > limit) {
         throw std::runtime_error("Download exceeds 512 MB");
     }
@@ -399,7 +423,8 @@ std::vector<char> ReadHttpResponse(HINTERNET request, const fs::path& output, ui
     try {
         std::vector<char> data;
         uint64_t received = 0;
-        float lastReportedProgress = -1.0f;
+        uint64_t lastReport = 0;
+        const uint64_t step = expected ? std::max<uint64_t>(1, expected / 200) : 256 * 1024;
         std::array<char, 65536> buffer{};
         for (;;) {
             if (WorkerStopRequested()) {
@@ -407,7 +432,7 @@ std::vector<char> ReadHttpResponse(HINTERNET request, const fs::path& output, ui
             }
             DWORD read = 0;
             if (!WinHttpReadData(request, buffer.data(), DWORD(buffer.size()), &read)) {
-                throw std::runtime_error("Download interrupted");
+                RequestFailed(host, "read", GetLastError());
             }
             if (!read) {
                 break;
@@ -423,25 +448,33 @@ std::vector<char> ReadHttpResponse(HINTERNET request, const fs::path& output, ui
                 if (!file) {
                     throw std::runtime_error("Cannot write download");
                 }
-                if (expected > 0) {
-                    const float p = std::min(1.0f, static_cast<float>(double(received) / double(expected)));
-                    if (lastReportedProgress < 0.0f || (p - lastReportedProgress) >= 0.005f || received == expected) {
-                        lastReportedProgress = p;
-                        std::lock_guard lock(mutex);
-                        state.progress = p;
-                        BumpRevision();
-                    }
+                if (expected && received > expected) {
+                    throw std::runtime_error("Размер архива превышает указанный на GameBanana");
+                }
+                if (archive && (!lastReport || received - lastReport >= step || received == expected)) {
+                    lastReport = received;
+                    std::lock_guard lock(mutex);
+                    state.downloadBytes = received;
+                    state.downloadTotal = expected;
+                    state.progress = expected ? static_cast<float>(double(received) / double(expected)) : 0.0f;
+                    BumpRevision();
                 }
             }
         }
         if (received == 0 || (!output.empty() && expected && received != expected)) {
-            throw std::runtime_error("Incomplete download");
+            throw Transfer::Interrupted("Файл загружен не полностью · " + WideToUtf8(host));
         }
         if (!output.empty()) {
             file.flush();
             file.close();
             if (!file) {
                 throw std::runtime_error("Cannot save downloaded file");
+            }
+            if (archive && !expected) {
+                std::lock_guard lock(mutex);
+                state.downloadBytes = state.downloadTotal = received;
+                state.progress = 1.0f;
+                BumpRevision();
             }
         }
         return data;
@@ -451,7 +484,7 @@ std::vector<char> ReadHttpResponse(HINTERNET request, const fs::path& output, ui
     }
 }
 
-std::vector<char> Fetch(const std::string& url, const fs::path& output = {}, uint64_t expected = 0,
+std::vector<char> Fetch(const std::string& url, const fs::path& output = {}, const File* archive = nullptr,
                         uint64_t fileLimit = 512ULL * 1024 * 1024) {
     std::wstring currentUrl;
     if (!TryWideFromUtf8(url, currentUrl)) {
@@ -463,7 +496,10 @@ std::vector<char> Fetch(const std::string& url, const fs::path& output = {}, uin
     }
 
     HttpHandle session(WinHttpOpen(L"deadlock-skinmod/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0));
-    WinHttpSetTimeouts(session, 5000, 15000, 15000, 15000);
+    // Archive mirrors can take much longer to send their first byte than the API.
+    if (!WinHttpSetTimeouts(session, 5000, archive ? 20000 : 15000, 15000, archive ? 60000 : 15000)) {
+        throw std::runtime_error("Cannot configure network timeouts");
+    }
 
     for (int hop = 0; ; ++hop) {
         if (WorkerStopRequested()) {
@@ -486,9 +522,11 @@ std::vector<char> Fetch(const std::string& url, const fs::path& output = {}, uin
             throw std::runtime_error("Cannot configure redirect policy");
         }
 
-        if (!WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
-            !WinHttpReceiveResponse(request, nullptr)) {
-            throw std::runtime_error("GameBanana request failed");
+        if (!WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0)) {
+            RequestFailed(host, "send", GetLastError());
+        }
+        if (!WinHttpReceiveResponse(request, nullptr)) {
+            RequestFailed(host, "receive", GetLastError());
         }
 
         // Fail closed if final URL cannot be retrieved or violates host/scheme policy.
@@ -512,7 +550,7 @@ std::vector<char> Fetch(const std::string& url, const fs::path& output = {}, uin
         DWORD code = 0;
         DWORD codeSize = sizeof(code);
         if (!WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &code, &codeSize, nullptr)) {
-            throw std::runtime_error("GameBanana request failed");
+            RequestFailed(host, "status", GetLastError());
         }
 
         if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
@@ -541,11 +579,14 @@ std::vector<char> Fetch(const std::string& url, const fs::path& output = {}, uin
             continue;
         }
 
+        if (Transfer::RetryStatus(code)) {
+            throw Transfer::Interrupted(WideToUtf8(host) + " · HTTP " + std::to_string(code));
+        }
         if (code != 200) {
             throw std::runtime_error(code == 429 ? "GameBanana is busy; try again shortly" : "GameBanana HTTP " + std::to_string(code));
         }
 
-        return ReadHttpResponse(request, output, expected, output.empty() ? 16ULL * 1024 * 1024 : fileLimit);
+        return ReadHttpResponse(request, host, output, archive, output.empty() ? 16ULL * 1024 * 1024 : fileLimit);
     }
 }
 
@@ -623,7 +664,7 @@ std::string DownloadAndConvertImage(const std::string& url,
     auto temporary = target;
     temporary += L".tmp";
     try {
-        Fetch(url, temporary, 0, 64ULL * 1024 * 1024);
+        Fetch(url, temporary, nullptr, 64ULL * 1024 * 1024);
         if (!SkinImages::WritePreviewVtex(temporary, outVtex)) {
             fs::remove(temporary, ec);
             return {};
@@ -1644,6 +1685,8 @@ void DownloadFile(int mod, int file) {
         dataDir = g_dataDir;
         state.working = true;
         state.progress = 0.0f;
+        state.downloadBytes = 0;
+        state.downloadTotal = item.bytes;
         state.error.clear();
         state.status = "Downloading " + name;
         BumpRevision();
@@ -1661,7 +1704,23 @@ void DownloadFile(int mod, int file) {
                 throw std::runtime_error("Supported downloads: ZIP, 7Z, RAR or VPK");
             }
             const fs::path temporary = staging / Utf8ToPath(std::to_string(file) + extension + ".part");
-            Fetch(item.url, temporary, item.bytes);
+            Transfer::Download([&] {
+                // Start at the original URL each time so GameBanana can pick a fresh mirror.
+                Fetch(item.url, temporary, &item);
+            }, [&](int attempt, const Transfer::Interrupted& failure) {
+                Log::Warn("[catalog] Retrying file %d after attempt %d: %s\n", file, attempt, failure.what());
+                std::unique_lock lock(mutex);
+                state.status = "Retrying download";
+                state.downloadBytes = 0;
+                state.downloadTotal = item.bytes;
+                state.progress = 0.0f;
+                BumpRevision();
+                if (signal.wait_for(lock, std::chrono::seconds(attempt), WorkerStopRequested)) {
+                    throw std::runtime_error("Download cancelled");
+                }
+                state.status = "Downloading " + name;
+                BumpRevision();
+            });
 
             std::string digest;
             try {
@@ -1708,15 +1767,18 @@ void DownloadFile(int mod, int file) {
                 state.progress = 1.0f;
                 state.working = false;
                 state.status = "Downloaded; choose a variant and Apply";
+                state.error.clear();
                 BumpRevision();
             }
         } catch (const std::exception& error) {
+            Log::Warn("[catalog] Download failed for mod %d file %d: %s\n", mod, file, error.what());
             std::lock_guard lock(mutex);
             if (WorkerStopRequested()) {
                 return;
             }
             state.working = false;
             state.progress = 0.0f;
+            state.downloadBytes = state.downloadTotal = 0;
             state.status.clear();
             state.error = error.what();
             BumpRevision();
@@ -1938,6 +2000,8 @@ std::string SnapshotJson() {
     root["loading"] = snap.loading;
     root["working"] = snap.working;
     root["progress"] = snap.progress;
+    root["downloadBytes"] = snap.downloadBytes;
+    root["downloadTotal"] = snap.downloadTotal;
     root["status"] = snap.status;
     root["error"] = snap.error;
 

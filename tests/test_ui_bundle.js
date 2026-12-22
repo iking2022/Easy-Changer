@@ -71,7 +71,7 @@ const snap = {
 };
 
 {
-    const { click, update, get, root, messages } = mount("CitadelDashboardRoot");
+    const { click, update, get, root, messages, tick } = mount("CitadelDashboardRoot");
     const catalog = {
         atlasReady: true, enabled: true, hotkey: 117,
         heroes: [
@@ -129,13 +129,60 @@ const snap = {
     assert.ok(get("SkinModCard_605150").tree().some(p => p.image === mod.thumbnailVtex));
     click("SkinModCard_605150");
     assert.equal(get("SkinModDetailPane").visible, true);
+    // Disabling replacement must not prevent downloading or hide its progress.
+    update({ ...results, enabled: false });
+    const track = get("SkinModDownloadTrack");
+    const fill = get("SkinModDownloadFill");
+    const status = get("SkinModStatus");
+    assert.equal(track.visible, false);
     click("SkinModDownloadBtn");
     assert.deepEqual(messages.at(-1), { cmd: "download", mod: mod.id, file: 1628591 });
-    update({ ...results, downloads: [{
+    const transfer = { ...results, enabled: false, working: true, status: "Downloading " + mod.name };
+    update({ ...transfer, downloadTotal: 4194304, downloadBytes: 0 });
+    assert.equal(track.visible, true);
+    assert.equal(fill.style.width, "0%");
+    assert.equal(get("SkinModDownloadBtn").enabled, false);
+    update({ ...transfer, downloadTotal: 4194304, downloadBytes: 1048576, progress: 0.25 });
+    assert.equal(fill.style.width, "25%");
+    assert.match(status.text, /25% · 1\.0 МБ из 4\.0 МБ/);
+    update({ ...transfer, status: "Retrying download" });
+    assert.match(status.text, /Повторная попытка/);
+    update({ ...transfer, downloadTotal: 0, downloadBytes: 131072 });
+    assert.equal(track.visible, true);
+    assert.match(status.text, /128 КБ/);
+    assert.doesNotMatch(status.text, /%/);
+    update({ ...transfer, progress: 0.5 });
+    tick(0.05);
+    assert.equal(fill.style.marginLeft, "0%", "indeterminate animation must stop when progress is known");
+    assert.equal(fill.style.width, "50%");
+    update({ ...results, working: false, error: "Download interrupted" });
+    assert.equal(track.visible, false);
+    assert.equal(status.text, "Download interrupted");
+    assert.equal(get("SkinModDownloadBtn").enabled, true);
+    click("SkinModDownloadBtn");
+    update({ ...transfer, progress: 1, status: "Preparing skin resources" });
+    assert.equal(track.visible, true);
+    assert.equal(fill.style.width, "100%");
+    assert.match(status.text, /Подготовка файлов/);
+    update({ ...results, enabled: false, status: "Downloaded; choose a variant and Apply", downloads: [{
         category: 33306, mod: mod.id, file: 1628591, name: mod.name, variants: [{ name: "Default" }]
     }] });
+    assert.equal(track.visible, false);
+    assert.match(status.text, /Скин скачан/);
     click("SkinModApplyBtn");
     assert.deepEqual(messages.at(-1), { cmd: "select", category: 33306, mod: mod.id, file: 1628591, variant: 0 });
+
+    // Reopening a multi-file mod should show the downloaded archive, even with icons listed first.
+    const multi = { ...results, mods: [{ ...mod, files: [{ id: 81, name: "icons.zip" }, ...mod.files] }],
+        downloads: [{ category: 33306, mod: mod.id, file: 1628591, name: mod.name, variants: [{ name: "Default" }] }] };
+    update(multi);
+    click("SkinModCard_605150");
+    assert.ok(get("SkinModFileSelector").tree().some(p => p.text && p.text.includes("coatless_abrams_feb_26.zip")));
+    assert.ok(get("SkinModApplyBtn"));
+    click("SkinModFileSelector");
+    get("SkinModDetailPane").tree().find(p => p.__label && p.__label.text === "icons.zip").events.onactivate();
+    click("SkinModDownloadBtn");
+    assert.deepEqual(messages.at(-1), { cmd: "download", mod: mod.id, file: 81 });
 
     click("SkinModTabInstalled");
     const box = get("SkinModHeroFilterBox");

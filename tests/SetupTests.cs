@@ -1,0 +1,149 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Drawing;
+using System.Windows.Forms;
+using EasyChangerSetup;
+
+internal static class SetupTests
+{
+    static int checks;
+    static void Check(bool ok, string error)
+    {
+        if (!ok) throw new Exception(error);
+        checks++;
+    }
+    static void Reject(Action action)
+    {
+        try { action(); } catch { checks++; return; }
+        throw new Exception("Invalid input accepted");
+    }
+    const string Head = "\"UserLocalConfigStore\" { \"Software\" { \"Valve\" { \"Steam\" { \"apps\" { ";
+    const string Tail = " \"4100\" { \"LaunchOptions\" \"--keep\" } } } } } \"Apps\" { \"1422450\" \"untouched\" } }";
+    const string Key = "\"1422450\" { ";
+    const string Old = "-novid -console";
+    const string Example = Head + Key + "\"LaunchOptions\" \"" + Old + "\" } " + Tail;
+
+    [STAThread]
+    static int Main()
+    {
+        Application.EnableVisualStyles();
+        string dir=Path.Combine(Path.GetTempPath(),"easychanger-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string dest = Path.Combine(dir,"Моды с пробелами");
+            string flags = LaunchOptions.Compose(Old,dest);
+            Check(flags=="\""+dest+"\\skinmod_boot.exe\" %command% "+Old,"quote arguments");
+            Check(LaunchOptions.Compose(flags,dest)==flags,"idempotence");
+            Check(LaunchOptions.Compose("%command% "+Old,dest)==flags,"explicit command");
+            Check(LaunchOptions.Compose(flags,dir)==LaunchOptions.Compose(Old,dir),"change folder");
+            Check(LaunchOptions.Remove(flags)==Old,"restore flags");
+            Check(LaunchOptions.InstalledAt(flags)==dest,"detect existing folder");
+            Reject(delegate { LaunchOptions.Compose("other.exe %command%",dest); });
+            Reject(delegate { LaunchOptions.Compose("%command% %command%",dest); });
+            Reject(delegate { Setup.Folder("relative"); });
+            Reject(delegate { Setup.Folder(@"C:\100%\EasyChanger"); });
+            Reject(delegate { Setup.Folder(dir+@"\..\.."); });
+            Reject(delegate { new Vdf(Head+"}"); });
+            Reject(delegate { new Vdf(Head+Key+"LaunchOptions a LaunchOptions b }"+Tail).WithLaunch(flags); });
+            string bom="\uFEFF// comment\r\n"+Example.Replace("apps","aPps").Replace("LaunchOptions","launchoptions");
+            string quoted=@"-map ""my map"" -test C:\Файл";
+            foreach (var original in new[]{bom,Example,Head+Tail,Head+Key+"// test\n}"+Tail,
+                        "\"UserLocalConfigStore\"{ Software { Valve { Steam {} } } }"})
+            {
+                var set = new Vdf(original).WithLaunch(quoted);
+                Check(new Vdf(set).Launch==quoted,"VDF round trip");
+                Check(new Vdf(new Vdf(set).WithLaunch(null)).Launch==null,"remove");
+                if(original.Contains("untouched")) Check(set.Contains("untouched") && set.Contains("--keep"),"unrelated settings");
+            }
+            string a=Path.Combine(dir,"userdata","123456","config","localconfig.vdf");
+            string b=Path.Combine(dir,"userdata","654321","config","localconfig.vdf");
+            Directory.CreateDirectory(Path.GetDirectoryName(a));
+            Directory.CreateDirectory(Path.GetDirectoryName(b));
+            Directory.CreateDirectory(Path.Combine(dir,"config"));
+            File.WriteAllText(Path.Combine(dir,"config","loginusers.vdf"),
+                "users { 76561197960389184 { PersonaName \"Player One\" } 76561197960920049 { PersonaName \"Player Two\" } }");
+            File.WriteAllText(a,bom,Setup.Utf8);
+            File.WriteAllText(b,Head+Key+"\r\n\t\"Playtime\" \"5\"\r\n}"+Tail,Setup.Utf8);
+            var profiles=Profile.Discover(dir);
+            Check(profiles.Count==2,"profile detection");
+            var user=profiles.Single(p=>p.Id=="123456");
+            Check(user.Name=="Player One","display name");
+            var other=profiles.Single(p=>p.Id!="123456");
+            var otherConfig=File.ReadAllBytes(b);
+            string backup=Path.Combine(dir,"backups","previous.bin");
+            string saved=Path.Combine(dest,"data","config.json");
+            var noop=new Action(delegate {});
+            Setup.Apply(user,dest,backup,false,noop);
+            Check(new Vdf(Setup.ReadConfig(a)).Launch==flags,"install flags");
+            Check(File.ReadAllBytes(b).SequenceEqual(otherConfig),"second profile unchanged");
+            Check(!Directory.Exists(Path.GetDirectoryName(saved)),"no personal data");
+            var release=Assembly.LoadFile(Path.GetFullPath(@"build\setup\EasyChanger-Setup.exe"));
+            Check(release.GetManifestResourceNames().Length==12,"payload count");
+            foreach(var name in release.GetManifestResourceNames())
+            {
+                if (name=="payload.list") continue;
+                using(var data=release.GetManifestResourceStream(name))
+                using(var bytes=new MemoryStream())
+                {
+                    data.CopyTo(bytes);
+                    Check(File.ReadAllBytes(Path.Combine(dest,name)).SequenceEqual(bytes.ToArray()),"installed "+name);
+                }
+            }
+            Directory.CreateDirectory(Path.GetDirectoryName(saved));
+            File.WriteAllText(saved,"test preferences");
+            var same=File.ReadAllBytes(a);
+            Setup.Apply(user,dest,backup,false,noop);
+            Check(File.ReadAllBytes(a).SequenceEqual(same),"repeat launch not duplicated");
+            Check(File.ReadAllText(saved)=="test preferences","preferences preserved");
+            Setup.Apply(user,null,backup,true,noop);
+            Check(Setup.ReadConfig(a)==bom,"undo including BOM and CRLF");
+            Setup.Apply(other,dest,backup,false,noop);
+            Setup.Apply(other,null,backup,true,noop);
+            Check(File.ReadAllBytes(b).SequenceEqual(otherConfig),"no launch option before install");
+
+            // Simulate an interrupted update and a Steam rewrite just before publishing.
+            var boot=Path.Combine(dest,"skinmod_boot.exe");
+            File.WriteAllText(boot,"old version");
+            string newText=bom+" // updated";
+            int calls=0;
+            Reject(delegate {
+                Setup.Apply(user,dest,backup,false,delegate { if(++calls==2) File.WriteAllText(a,newText,Setup.Utf8); });
+            });
+            Check(File.ReadAllText(boot)=="old version","rollback previous files");
+            Check(Setup.ReadConfig(a)==newText,"keep concurrent edits");
+            Check(File.ReadAllText(saved)=="test preferences","keep data after failure");
+            File.WriteAllText(a,bom,Setup.Utf8);
+            Setup.Apply(user,dest,backup,false,noop);
+            Check(File.ReadAllBytes(boot).SequenceEqual(File.ReadAllBytes(@"dist\skinmod_boot.exe")),"repair");
+            user.Launch+=" -high";
+            Check(Setup.Restore(user,backup)==Old+" -high","preserve newly edited flags");
+            File.WriteAllText(a,Example,Setup.Utf8);
+            using(var win=new Window(dir))
+            {
+                win.LoadProfiles();
+                var combo=win.Controls.OfType<ComboBox>().Single();
+                combo.SelectedIndex=profiles.FindIndex(p=>p.Id=="123456");
+                var box=win.Controls.OfType<Panel>().SelectMany(p=>p.Controls.OfType<TextBox>()).Single(t=>!t.ReadOnly);
+                box.Text=@"D:\Games\easychanger";
+                win.ShowInTaskbar=false;
+                win.StartPosition=FormStartPosition.Manual;
+                win.Location=new Point(-16000,-16000);
+                win.Show();
+                Application.DoEvents();
+                using(var bmp=new Bitmap(win.Width,win.Height))
+                {
+                    win.DrawToBitmap(bmp,new Rectangle(0,0,bmp.Width,bmp.Height));
+                    bmp.Save(@"build\setup\preview.png",System.Drawing.Imaging.ImageFormat.Png);
+                }
+                win.Hide();
+            }
+            Console.WriteLine("PASS: "+checks+" checks including install, repair, rollback, profile isolation and payload.");
+            return 0;
+        }
+        catch(Exception ex) { Console.Error.WriteLine(ex.ToString()); return 1; }
+        finally { Directory.Delete(dir,true); }
+    }
+}

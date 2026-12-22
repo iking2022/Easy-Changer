@@ -76,6 +76,8 @@ struct Snapshot {
     int detail = 0;
     int hotkey = 0; // VK_F6 default
     float progress = 0.0f;
+    uint64_t downloadBytes = 0;
+    uint64_t downloadTotal = 0;
     std::string status;
     std::string error;
 };
