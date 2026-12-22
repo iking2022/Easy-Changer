@@ -2,6 +2,10 @@
 
 Easy Changer — меню для Deadlock на Windows. Откройте его клавишей **F6**, выберите героя и найдите скин в каталоге GameBanana. В карточке можно посмотреть скриншоты, выбрать файл и применить один из доступных вариантов.
 
+[Скачать установщик для Windows x64](https://github.com/iking2022/Easy-Changer/releases/latest/download/EasyChanger-Setup.exe) · [Что нового](https://github.com/iking2022/Easy-Changer/releases/latest)
+
+![Выбор героя в меню Easy Changer в Deadlock. Выбрана Yamato, справа доступны поиск и сортировка.](docs/screenshots/hero-picker.png)
+
 Вкладка «Установленные» показывает загруженные скины и позволяет вернуть стандартный облик. Для скайбоксов есть отдельная вкладка с предпросмотром.
 
 ## Установка в Windows
