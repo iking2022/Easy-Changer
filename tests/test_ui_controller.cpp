@@ -224,6 +224,12 @@ int main(int argc, char** argv) {
             assert(rec.closeCalls == 1);
         }
         assert(rec.total == 14);
+        bool cleared = false;
+        auto cleaner = actions;
+        cleaner.clearCache = [&] { cleared = true; };
+        assert(!UiController::DispatchJson(R"({"cmd":"clear_cache","path":"anything"})", cleaner).ok);
+        assert(!cleared);
+        assert(UiController::DispatchJson(R"({"cmd":"clear_cache"})", cleaner).ok && cleared);
     }
 
     // 2. Malformed JSON, non-object JSON, missing/unknown cmd, wrong field types, and payloads > 16 KB.

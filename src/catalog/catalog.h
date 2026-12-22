@@ -69,6 +69,8 @@ struct Snapshot {
     bool enabled = true;
     bool loading = false;
     bool working = false;
+    bool clearingCache = false;
+    std::string cacheReport;
     bool hasMore = false;
     int hero = 0;
     int page = 1;
@@ -108,6 +110,7 @@ void Initialize(const std::filesystem::path& assetsDir,
                 const std::filesystem::path& dataDir,
                 bool offline = false);
 void RefreshHeroes();
+void ClearCache();
 void Browse(int category, int page, const std::string& search = {}, int sort = 0);
 void Details(int mod);
 void DownloadFile(int mod, int file);

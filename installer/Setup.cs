@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Linq;
 using System.Collections.Generic;
 using System.Reflection;
@@ -74,6 +75,59 @@ namespace EasyChangerSetup
         public static string DefaultFolder
         {
             get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "easychanger"); }
+        }
+
+        // Only generated files directly in these directories are disposable.
+        // Keep the filters in sync with CleanCacheFiles in the catalog.
+        public static string ClearCache(string path)
+        {
+            string root = Folder(path);
+            if (!File.Exists(Path.Combine(root, "skinmod_boot.exe")) ||
+                !File.Exists(Path.Combine(root, "skinmod.dll")))
+                throw new IOException("Выбери папку установленного easychanger.");
+
+            var rules = new Dictionary<string, string> {
+                { @"data\cache", @"(heroes[.]json|mod_[0-9]+[.]json|hero_[0-9]+[.]png|thumb_[0-9]+[.]jpg|mod_[0-9]+_[0-9]+[.]jpg)([.]tmp)?" },
+                { @"data\cache\downloads", @"[0-9]+[.](zip|rar|7z|vpk)[.]part" },
+                { @"data\resources\panorama\images\skinmod\previews", @"((hero|thumb)_[0-9]+|mod_[0-9]+_[0-9]+)[.]vtex_c([.]tmp)?" }
+            };
+            long bytes = 0;
+            int removed = 0, skipped = 0;
+            foreach (var rule in rules)
+            {
+                var dir = root;
+                bool available = true;
+                foreach (string part in rule.Key.Split('\\'))
+                {
+                    dir = Path.Combine(dir, part);
+                    if (!Directory.Exists(dir)) { available = false; break; }
+                    if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0)
+                    {
+                        available = false;
+                        skipped++;
+                        break;
+                    }
+                }
+                if (!available) continue;
+                var pattern = new Regex(@"\A" + rule.Value + @"\z");
+                foreach (var file in new DirectoryInfo(dir).EnumerateFiles())
+                {
+                    if (!pattern.IsMatch(file.Name)) continue;
+                    if ((file.Attributes & FileAttributes.ReparsePoint) != 0) { skipped++; continue; }
+                    try
+                    {
+                        long length = file.Length;
+                        file.Delete();
+                        bytes += length;
+                        removed++;
+                    }
+                    catch (IOException) { skipped++; }
+                    catch (UnauthorizedAccessException) { skipped++; }
+                }
+            }
+            if (removed == 0 && skipped == 0) return "Кэш уже пуст";
+            string summary = String.Format("Удалено файлов {0} · освобождено {1:0.0} МБ", removed, bytes / 1048576.0);
+            return skipped > 0 ? summary + " · пропущено " + skipped : summary;
         }
 
         public static string Folder(string input)

@@ -129,6 +129,12 @@ DispatchResult DispatchJson(const std::string& rawJson, const Actions& actions) 
         return Fail("Missing or invalid cmd");
     }
 
+    if (cmd == "clear_cache") {
+        if (doc.size() != 1) return Fail("Unexpected clear_cache arguments");
+        if (actions.clearCache) actions.clearCache();
+        return {true, {}};
+    }
+
     if (cmd == "refresh_heroes") {
         if (actions.refreshHeroes) {
             actions.refreshHeroes();
@@ -261,6 +267,7 @@ DispatchResult DispatchJson(const std::string& rawJson, const Actions& actions) 
 Actions DefaultActions() {
     Actions a;
     a.refreshHeroes = [] { SkinCatalog::RefreshHeroes(); };
+    a.clearCache = [] { SkinCatalog::ClearCache(); };
     a.browse = [](int category, int page, const std::string& search, int sort) {
         SkinCatalog::Browse(category, page, search, sort);
     };

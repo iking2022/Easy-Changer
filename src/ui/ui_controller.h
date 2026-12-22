@@ -7,6 +7,7 @@ namespace UiController {
 
 struct Actions {
     std::function<void()> refreshHeroes;
+    std::function<void()> clearCache;
     std::function<void(int category, int page, const std::string& search, int sort)> browse;
     std::function<void(int mod)> details;
     std::function<void(int mod, int file)> download;

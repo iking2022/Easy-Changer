@@ -264,6 +264,24 @@ const snap = {
     reset.at(-1).events.onactivate();
     assert.deepEqual(messages.at(-1), { cmd: "clear_hero", category: 22 });
 
+    const countBefore = messages.length;
+    click("SkinModClearCache");
+    assert.ok(get("SkinModConfirmCache").visible);
+    click("SkinModCancelCache");
+    assert.equal(messages.length, countBefore);
+    update({ ...snap, working: true });
+    click("SkinModClearCache");
+    assert.equal(get("SkinModConfirmCache").visible, false);
+    update(snap);
+    click("SkinModClearCache");
+    click("SkinModConfirmCache");
+    assert.deepEqual(messages.at(-1), { cmd: "clear_cache" });
+    update({ ...snap, clearingCache: true });
+    assert.equal(get("SkinModStatus").text, "Очистка кэша…");
+    assert.equal(get("SkinModClearCache").enabled, false);
+    update({ ...snap, enabled: false, cacheReport: "Кэш уже пуст" });
+    assert.equal(get("SkinModStatus").text, "Кэш уже пуст");
+
     const sky = "s2r://panorama/images/skinmod/previews/mod_600744_0.vtex";
     update({ ...snap, skies: { items: [{ pak: 1, name: "Sky", previewVtex: sky }] } });
     click("SkinModTabSkies");

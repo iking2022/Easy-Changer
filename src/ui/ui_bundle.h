@@ -98,6 +98,8 @@ inline constexpr const char kScriptPart1[] = R"SKINMOD_JS(
         variantDropdownOpen: false,
         installedVariantByKey: {},
         installedDropdownKey: "",
+        confirmCache: false,
+        showCleanup: false,
         searchGeneration: 0,
         suppressSearchChange: false,
         snap: null,
@@ -472,6 +474,7 @@ inline constexpr const char kScriptPart2[] = R"SKINMOD_JS(
 
     function closeModal() {
         if (!state.open) return;
+        state.confirmCache = state.showCleanup = false;
         state.open = false;
         ++state.searchGeneration;
         state.fileDropdownOpen = false;
@@ -502,6 +505,11 @@ inline constexpr const char kScriptPart2[] = R"SKINMOD_JS(
     }
 
     function cancel() {
+        if (state.confirmCache) {
+            state.confirmCache = false;
+            renderAll(false);
+            return;
+        }
         if (state.tab === "heroes" && state.activeHeroId) backToHeroes();
         else closeModal();
     }
@@ -527,6 +535,7 @@ inline constexpr const char kScriptPart2[] = R"SKINMOD_JS(
     });
 
     function setActiveTab(tab) {
+        state.confirmCache = state.showCleanup = false;
         ++state.searchGeneration;
         if (state.tab !== tab) {
             state.listOrder = 0;
@@ -537,6 +546,10 @@ inline constexpr const char kScriptPart2[] = R"SKINMOD_JS(
         state.variantDropdownOpen = false;
         state.installedDropdownKey = "";
         if (tab === "heroes") {
+            if (!state.heroesRefreshedOnce) {
+                state.heroesRefreshedOnce = true;
+                sendRpc({ cmd: "refresh_heroes" });
+            }
             backToHeroes();
             return;
         }
@@ -771,6 +784,7 @@ inline constexpr const char kScriptPart3[] = R"SKINMOD_JS(
         width: "0%", height: "100%", borderRadius: "4px", backgroundColor: PAL.accent
     });
     progressTrack.visible = false;
+    var cacheControls = cacheButtons();
     var closeHint = makeLabel(footer, "", "Esc    Свернуть", {
         color: PAL.muted, fontSize: "14px", verticalAlign: "center", marginLeft: "16px"
     });
@@ -864,7 +878,8 @@ inline constexpr const char kScriptPart3[] = R"SKINMOD_JS(
         setStyle(statusLabel, "color", snap.error ? PAL.danger : PAL.muted);
         setStyle(footer, "height", inCatalog ? "71px" : "47px");
         actions.visible = inCatalog;
-        closeHint.visible = !inCatalog;
+        closeHint.visible = !inCatalog && state.tab !== "installed";
+        cacheControls(snap);
         skyReset.visible = state.tab === "skyboxes" && !!(snap.skies && (snap.skies.current || snap.skies.pending));
         backBtn.visible = catalogTools.visible = modSearch.box.visible = inCatalog;
         clearSearchBtn.visible = inCatalog && !!modSearchInput.text;
@@ -1250,6 +1265,46 @@ inline constexpr const char kScriptPart4[] = R"SKINMOD_JS(
 )SKINMOD_JS";
 
 inline constexpr const char kScriptPart5[] = R"SKINMOD_JS(
+    function cacheButtons() {
+        var clear = makeButton(footer, "SkinModClearCache", "Очистить кэш", {
+            icon: ICON.remove, height: "33px",
+            onClick: function () {
+                state.confirmCache = true;
+                renderAll(false);
+            }
+        });
+        var cancelBtn = makeButton(footer, "SkinModCancelCache", "Отмена", {
+            height: "33px", onClick: cancel
+        });
+        var confirm = makeButton(footer, "SkinModConfirmCache", "Очистить", {
+            height: "33px", marginLeft: "8px", fg: PAL.danger,
+            onClick: function () {
+                if (!state.confirmCache || state.tab !== "installed") return;
+                state.confirmCache = false;
+                state.showCleanup = true;
+                state.heroesRefreshedOnce = false;
+                sendRpc({ cmd: "clear_cache" });
+                renderAll(false);
+            }
+        });
+        return function (snap) {
+            var installed = state.tab === "installed";
+            var busy = snap.working || snap.loading || snap.cacheBusy || snap.clearingCache;
+            if (busy || !installed) state.confirmCache = false;
+            clear.visible = installed && !state.confirmCache;
+            setButtonEnabled(clear, !busy);
+            cancelBtn.visible = confirm.visible = state.confirmCache;
+            if (state.confirmCache) {
+                statusLabel.text = "Удалить превью и временные файлы? Скины и настройки сохранятся.";
+                setStyle(statusLabel, "color", PAL.text);
+            } else if (installed && snap.clearingCache) {
+                statusLabel.text = "Очистка кэша…";
+            } else if (installed && state.showCleanup && snap.cacheReport && !snap.error && !snap.working && !snap.loading && !snap.status) {
+                statusLabel.text = snap.cacheReport;
+            }
+        };
+    }
+
     function renderSkiesTab(snap, force) {
         var skies = snap.skies || {};
         var items = filterRows((skies.items || []).map(function (sky) {

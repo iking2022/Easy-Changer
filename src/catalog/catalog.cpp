@@ -30,6 +30,7 @@
 #include <iomanip>
 #include <memory>
 #include <mutex>
+#include <regex>
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
@@ -65,6 +66,8 @@ std::unique_ptr<std::jthread> worker;
 std::atomic<bool> g_processTerminating{false};
 unsigned generation = 0;
 unsigned detailGeneration = 0;
+// Image jobs and cache removal run on the same worker.
+unsigned previewGeneration = 0;
 bool detailLoading = false;
 std::atomic<uint64_t> g_revision{0};
 std::map<int, Mod> details;
@@ -800,7 +803,7 @@ void Queue(std::function<void()> job, bool priority = false) {
         if (g_offline || !state.initialized) {
             return;
         }
-        if (priority) {
+        if (priority && !state.clearingCache) {
             jobs.push_front(std::move(job));
         } else {
             jobs.push_back(std::move(job));
@@ -942,7 +945,8 @@ void ResolveExistingPreviewsLocked(const fs::path& dataDir, std::vector<Hero>& h
 
 void QueueHeroIcons(const std::vector<Hero>& heroes, const fs::path& dataDir) {
     for (const auto& h : heroes) {
-        Queue([h, dataDir] {
+        Queue([h, dataDir, epoch = previewGeneration] {
+            if (epoch != previewGeneration) return;
             try {
                 const std::string uri = DownloadAndConvertImage(
                     h.iconUrl,
@@ -970,7 +974,8 @@ void QueueHeroIcons(const std::vector<Hero>& heroes, const fs::path& dataDir) {
 
 void QueueModThumbnails(const std::vector<Mod>& mods, const fs::path& dataDir) {
     for (const auto& m : mods) {
-        Queue([m, dataDir] {
+        Queue([m, dataDir, epoch = previewGeneration] {
+            if (epoch != previewGeneration) return;
             try {
                 const std::string uri = DownloadAndConvertImage(
                     m.thumbnailUrl,
@@ -1005,7 +1010,8 @@ void QueueModScreenshots(const Mod& mod, const fs::path& dataDir) {
     // screenshot runs first and retain only this image's metadata per job.
     for (size_t remaining = std::min(mod.images.size(), mod.imageUrls.size()); remaining > 0; --remaining) {
         const size_t i = remaining - 1;
-        Queue([id = mod.id, url = mod.imageUrls[i], path = mod.images[i], i, dataDir] {
+        Queue([id = mod.id, url = mod.imageUrls[i], path = mod.images[i], i, dataDir, epoch = previewGeneration] {
+            if (epoch != previewGeneration) return;
             try {
                 const std::string uri = DownloadAndConvertImage(
                     url,
@@ -1442,6 +1448,93 @@ void Initialize(const fs::path& assetsDir, const fs::path& dataDir, bool offline
     BumpRevision();
 }
 
+namespace {
+struct CacheResult {
+    uint64_t bytes = 0;
+    size_t files = 0;
+    size_t failed = 0;
+};
+
+// Visit only the three known cache locations. Never descend into packages or follow junctions.
+void CleanDirectory(const fs::path& data, const fs::path& relative, const std::wregex& pattern, CacheResult& result) {
+    fs::path dir = data;
+    for (const auto& part : fs::path(".") / relative) {
+        if (part != ".") dir /= part;
+        const DWORD attr = GetFileAttributesW(dir.c_str());
+        if (attr == INVALID_FILE_ATTRIBUTES) {
+            const auto code = GetLastError();
+            if (code != ERROR_FILE_NOT_FOUND && code != ERROR_PATH_NOT_FOUND) ++result.failed;
+            return;
+        }
+        if ((attr & FILE_ATTRIBUTE_REPARSE_POINT) || !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
+            ++result.failed;
+            return;
+        }
+    }
+    std::error_code ec;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        if (WorkerStopRequested()) return;
+        const auto& file = it->path();
+        if (!std::regex_match(file.filename().native(), pattern)) continue;
+        const DWORD attr = GetFileAttributesW(file.c_str());
+        if (attr == INVALID_FILE_ATTRIBUTES || (attr & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) {
+            ++result.failed;
+            continue;
+        }
+        std::error_code sizeError;
+        const auto size = it->file_size(sizeError);
+        if (sizeError || !DeleteFileW(file.c_str())) {
+            ++result.failed;
+            continue;
+        }
+        ++result.files;
+        result.bytes += size;
+    }
+    if (ec) ++result.failed;
+}
+
+void CleanCacheFiles(const fs::path& data) {
+    CacheResult result;
+    ++previewGeneration;
+    try {
+        CleanDirectory(data, "cache", std::wregex(LR"((heroes[.]json|mod_[0-9]+[.]json|hero_[0-9]+[.]png|thumb_[0-9]+[.]jpg|mod_[0-9]+_[0-9]+[.]jpg)([.]tmp)?)"), result);
+        CleanDirectory(data, "cache/downloads", std::wregex(LR"([0-9]+[.](zip|rar|7z|vpk)[.]part)"), result);
+        CleanDirectory(data, "resources/panorama/images/skinmod/previews",
+                       std::wregex(LR"(((hero|thumb)_[0-9]+|mod_[0-9]+_[0-9]+)[.]vtex_c([.]tmp)?)"), result);
+    } catch (const std::exception& e) {
+        Log::Warn("[catalog] Cache cleanup: %s\n", e.what());
+        ++result.failed;
+    }
+    std::lock_guard lock(mutex);
+    details.clear();
+    state.mods.clear();
+    for (auto& hero : state.heroes) hero.iconVtex.clear();
+    state.clearingCache = false;
+    std::ostringstream message;
+    if (!result.files && !result.failed) message << "Кэш уже пуст";
+    else {
+        message << "Удалено файлов " << result.files << " · освобождено " << std::fixed
+                << std::setprecision(1) << (result.bytes / 1048576.0) << " МБ";
+        if (result.failed) message << " · пропущено " << result.failed;
+    }
+    state.cacheReport = message.str();
+    BumpRevision();
+}
+} // namespace
+
+void ClearCache() {
+    std::lock_guard lock(mutex);
+    if (!state.initialized || g_offline || !g_dataDir.is_absolute() || state.clearingCache) return;
+    if (state.working || state.loading || detailLoading || pendingSky) return;
+    state.clearingCache = true;
+    state.error.clear();
+    state.status.clear();
+    state.cacheReport.clear();
+    jobs.push_front([data = g_dataDir] { CleanCacheFiles(data); });
+    BumpRevision();
+    signal.notify_one();
+}
+
 void RefreshHeroes() {
     fs::path dataDir;
     unsigned browseAtStart = 0;
@@ -1587,7 +1680,7 @@ void Details(int id) {
             BumpRevision();
             return;
         }
-        if (details.contains(id)) {
+        if (!state.clearingCache && details.contains(id)) {
             if (detailLoading && !state.working) {
                 state.status.clear();
             }
@@ -1666,7 +1759,7 @@ void DownloadFile(int mod, int file) {
     fs::path dataDir;
     {
         std::lock_guard lock(mutex);
-        if (!state.initialized || state.working || g_offline) {
+        if (!state.initialized || state.working || state.clearingCache || g_offline) {
             return;
         }
         const auto d = details.find(mod);
@@ -1874,7 +1967,7 @@ bool SetEnabled(bool on) {
 void LoadSkies() {
     {
         std::lock_guard lock(mutex);
-        if (!state.initialized || g_offline || details.contains(kSkyMod)) {
+        if (!state.initialized || g_offline || (!state.clearingCache && details.contains(kSkyMod))) {
             return;
         }
     }
@@ -1909,7 +2002,7 @@ bool SelectSky(int pak) {
         if (!state.initialized) {
             return false;
         }
-        known = details.contains(kSkyMod);
+        known = !state.clearingCache && details.contains(kSkyMod);
         const auto download = std::find_if(state.downloads.begin(), state.downloads.end(), [&](const Download& d) {
             return d.mod == kSkyMod && d.file == file;
         });
@@ -1977,11 +2070,13 @@ std::string SnapshotJson() {
 
     Snapshot snap;
     SkyView skyView;
+    bool loadingDetails = false;
     uint64_t rev = 0;
     {
         std::lock_guard lock(mutex);
         snap = state;
         skyView = BuildSkyViewLocked();
+        loadingDetails = detailLoading;
         rev = Revision();
     }
     const SkinRuntime::Status rt = SkinRuntime::GetStatus();
@@ -1999,6 +2094,9 @@ std::string SnapshotJson() {
     root["hasMore"] = snap.hasMore;
     root["loading"] = snap.loading;
     root["working"] = snap.working;
+    root["clearingCache"] = snap.clearingCache;
+    root["cacheReport"] = snap.cacheReport;
+    root["cacheBusy"] = snap.clearingCache || snap.working || snap.loading || skyView.pending || loadingDetails;
     root["progress"] = snap.progress;
     root["downloadBytes"] = snap.downloadBytes;
     root["downloadTotal"] = snap.downloadTotal;

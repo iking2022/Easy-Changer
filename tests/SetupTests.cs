@@ -98,6 +98,30 @@ internal static class SetupTests
             Setup.Apply(user,dest,backup,false,noop);
             Check(File.ReadAllBytes(a).SequenceEqual(same),"repeat launch not duplicated");
             Check(File.ReadAllText(saved)=="test preferences","preferences preserved");
+            string dataRoot = Path.Combine(dest,"data");
+            string preview = @"resources\panorama\images\skinmod\previews\";
+            string[] disposable = {
+                @"cache\heroes.json", @"cache\hero_33311.png", @"cache\mod_684741_0.jpg.tmp",
+                @"cache\mod_684741.json", @"cache\thumb_684741.jpg", @"cache\downloads\123.7z.part",
+                preview + "mod_684741_0.vtex_c", preview + "thumb_684741.vtex_c.tmp"
+            };
+            string[] permanent = {
+                @"cache\packages\skin\download.zip", @"cache\packages\skin\manifest.json",
+                @"cache\personal.jpg", @"cache\downloads\123.7z", @"cache\downloads\notes.part",
+                @"resources\panorama\images\easychanger\tile_0.vtex_c", preview + "other.vtex_c"
+            };
+            foreach (var file in disposable.Concat(permanent))
+            {
+                var name = Path.Combine(dataRoot,file);
+                Directory.CreateDirectory(Path.GetDirectoryName(name));
+                File.WriteAllText(name,"sample");
+            }
+            Setup.ClearCache(dest);
+            Check(disposable.All(f=>!File.Exists(Path.Combine(dataRoot,f))),"temporary cache removed");
+            Check(permanent.All(f=>File.ReadAllText(Path.Combine(dataRoot,f))=="sample"),"preserve packages and unrelated files");
+            Check(Setup.ClearCache(dest)=="Кэш уже пуст","empty cache");
+            Check(File.ReadAllText(saved)=="test preferences" && File.ReadAllBytes(a).SequenceEqual(same),"cleanup preserves settings");
+            Reject(delegate { Setup.ClearCache(dir); });
             Setup.Apply(user,null,backup,true,noop);
             Check(Setup.ReadConfig(a)==bom,"undo including BOM and CRLF");
             Setup.Apply(other,dest,backup,false,noop);
@@ -127,11 +151,13 @@ internal static class SetupTests
                 var combo=win.Controls.OfType<ComboBox>().Single();
                 combo.SelectedIndex=profiles.FindIndex(p=>p.Id=="123456");
                 var box=win.Controls.OfType<Panel>().SelectMany(p=>p.Controls.OfType<TextBox>()).Single(t=>!t.ReadOnly);
-                box.Text=@"D:\Games\easychanger";
+                box.Text=dest;
                 win.ShowInTaskbar=false;
                 win.StartPosition=FormStartPosition.Manual;
                 win.Location=new Point(-16000,-16000);
                 win.Show();
+                Check(win.Controls.OfType<Panel>().SelectMany(panel=>panel.Controls.OfType<Button>())
+                    .Any(button=>button.Text=="Очистить кэш" && button.Visible),"cleanup button for existing installations");
                 Application.DoEvents();
                 using(var bmp=new Bitmap(win.Width,win.Height))
                 {

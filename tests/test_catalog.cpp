@@ -320,6 +320,47 @@ int main(int argc, char** argv) {
         SkinCatalog::Shutdown();
     }
 
+    // Exercise the real cleanup worker on generated files and an installed skin.
+    {
+        const auto data = tempRoot / "cleanup";
+        const auto previews = data / "resources/panorama/images/skinmod/previews";
+        const std::vector<fs::path> temporary = {
+            data / "cache/hero_33311.png", data / "cache/hero_33311.png.tmp",
+            data / "cache/mod_789.json", data / "cache/hero_1.png", data / "cache/heroes.json.tmp",
+            data / "cache/mod_789_2.jpg", data / "cache/thumb_789.jpg", data / "cache/downloads/123.zip.part",
+            previews / "thumb_789.vtex_c", previews / "mod_789_0.vtex_c.tmp", previews / "hero_33311.vtex_c"
+        };
+        const std::vector<fs::path> keep = {
+            data / "cache/custom.jpg", data / "cache/downloads/123.zip", data / "cache/downloads/custom.part",
+            data / "cache/packages/test/download.zip", previews / "custom.vtex_c", data / "cache/nested/hero_12.png"
+        };
+        for (const auto& file : temporary) WriteText(file, "cache");
+        for (const auto& file : keep) WriteText(file, "keep");
+        SeedCachedPackage(data, 9001, 8001, "Haze", "Default", "models/heroes_wip/haze/haze.vmdl",
+                          "models/skinmod/9001_8001_abcdef012345_3/11111111.vmdl", 33311);
+        WriteText(data / "config.json", R"({"enabled":false,"choices":{"33311":{"mod":9001,"file":8001,"variant":0}}})");
+        const auto config = ReadText(data / "config.json");
+        SkinCatalog::Initialize(assetsDir, data, false);
+        auto clean = [] {
+            SkinCatalog::ClearCache();
+            for (int i = 0; i < 500 && SkinCatalog::Get().clearingCache; ++i)
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            assert(!SkinCatalog::Get().clearingCache);
+        };
+        clean();
+        for (const auto& file : temporary) assert(!fs::exists(file));
+        for (const auto& file : keep) assert(ReadText(file) == "keep");
+        assert(ReadText(data / "config.json") == config);
+        assert(fs::exists(data / "resources/panorama/images/easychanger/tile_0.vtex_c"));
+        assert(SkinCatalog::Get().choices.at(33311).file == 8001);
+        clean();
+        assert(SkinCatalog::Get().cacheReport == "Кэш уже пуст");
+        SkinCatalog::Shutdown();
+        SkinCatalog::Initialize(assetsDir, data, true);
+        assert(SkinCatalog::Get().downloads.size() == 1 && SkinCatalog::Get().choices.at(33311).file == 8001);
+        SkinCatalog::Shutdown();
+    }
+
     // 4. Online mode Initialize + clean immediate Shutdown (worker thread start/stop without network calls).
     {
         const fs::path onlineLifecycleData = tempRoot / "online_lifecycle";

@@ -10,7 +10,7 @@ using System.Threading;
 
 [assembly: AssemblyTitle("easychanger — установка")]
 [assembly: AssemblyProduct("easychanger")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 
 namespace EasyChangerSetup
 {
@@ -24,7 +24,7 @@ namespace EasyChangerSetup
         readonly ComboBox profiles = new ComboBox();
         readonly TextBox folder = new TextBox(), line = new TextBox();
         readonly Label note;
-        readonly Button install, restore, browse, refresh;
+        readonly Button install, restore, browse, refresh, clearCache;
         readonly string steam;
         bool busy;
         Profile Selected { get { return profiles.SelectedItem as Profile; } }
@@ -99,8 +99,10 @@ namespace EasyChangerSetup
             note=Caption(this,"",26,410,584,57,10,false,Accent);
             PanelAt(0,478,636,1,Border);
             var footer = PanelAt(0,479,636,81,Bar);
-            restore = ActionButton(footer,"Вернуть запуск",26,19,161,42,false);
-            var cancel = ActionButton(footer,"Отмена",314,19,110,42,false);
+            restore = ActionButton(footer,"Вернуть запуск",26,19,150,42,false);
+            clearCache = ActionButton(footer,"Очистить кэш",185,19,135,42,false);
+            clearCache.Click += delegate { Clean(); };
+            var cancel = ActionButton(footer,"Отмена",329,19,97,42,false);
             install = ActionButton(footer,"Установить",435,19,175,42,true);
             cancel.Click += delegate { Close(); };
             CancelButton=cancel;
@@ -186,6 +188,7 @@ namespace EasyChangerSetup
             install.Enabled=false;
             bool configured=p!=null && p.Existing!=null;
             restore.Visible=configured;
+            clearCache.Visible=false;
             install.Text = configured ? "Обновить" : "Установить";
             if(p==null)
             {
@@ -196,6 +199,8 @@ namespace EasyChangerSetup
             try
             {
                 string dest=Setup.Folder(folder.Text);
+                clearCache.Visible=File.Exists(Path.Combine(dest,"skinmod_boot.exe")) &&
+                    File.Exists(Path.Combine(dest,"skinmod.dll"));
                 line.Text=LaunchOptions.Compose(p.Launch,dest);
                 install.Enabled=true;
                 if(p.Existing!=null && !String.Equals(dest,p.Existing,StringComparison.OrdinalIgnoreCase))
@@ -205,6 +210,24 @@ namespace EasyChangerSetup
                 else Status("Проверь профиль и папку. После установки открой меню в игре клавишей F6.",false);
             }
             catch(Exception e) { Status(e.Message,true); }
+        }
+
+        void Clean()
+        {
+            if (busy) return;
+            try
+            {
+                string path = Setup.Folder(folder.Text);
+                string question = "Удалить превью, копии каталога и незавершённые загрузки?\n\n" +
+                    path + "\n\nУстановленные скины, скайбоксы и настройки сохранятся.";
+                if (MessageBox.Show(this, question, "Очистка кэша", MessageBoxButtons.YesNo,
+                        MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                if (Running("deadlock")) throw new IOException("Закрой Deadlock или очисти кэш в игре на вкладке «Установленные».");
+                UseWaitCursor = true;
+                Status(Setup.ClearCache(path), false);
+            }
+            catch (Exception ex) { Status(ex.Message, true); }
+            finally { UseWaitCursor = false; }
         }
 
         static bool Running(string name)
