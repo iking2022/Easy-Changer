@@ -1,6 +1,9 @@
 [CmdletBinding()]
-param([switch]$Test)
+param([switch]$Test, [switch]$SignUpdate)
 $ErrorActionPreference = 'Stop'
+$version = '1.1.0'
+$buildNumber = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+$publicKey = 'RUNTMSAAAABIWuvhfgJCQUDIJE3xP/cxdN1GNgsM0+2ZdWqyMo/hoxNj3xe8Z/2rcyMBldy0GGllliIC8VBI4hLl5YqdS/ne'
 $root = Split-Path -Parent $PSScriptRoot
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (!(Test-Path -LiteralPath $compiler)) { throw 'Microsoft .NET Framework 4.x x64 is required.' }
@@ -8,6 +11,15 @@ Push-Location -LiteralPath $root
 try {
     New-Item -ItemType Directory -Path build\setup -Force | Out-Null
     $work = Join-Path $root 'build\setup'
+    @"
+namespace EasyChangerSetup {
+    internal static class ReleaseInfo {
+        internal const string Version = "$version";
+        internal const long Build = $($buildNumber)L;
+        internal const string PublicKey = "$publicKey";
+    }
+}
+"@ | Set-Content -LiteralPath "$work\ReleaseInfo.cs" -Encoding ASCII
     $fileMap = [ordered]@{}
     foreach ($name in 'skinmod_boot.exe','skinmod.dll','assets/heroes.json','assets/portraits.json',
                      'assets/easychanger.png','assets/Phosphor-LICENSE.txt','tools/7z.exe','tools/7z.dll') {
@@ -33,7 +45,7 @@ try {
 
     # Keep an explicit allowlist. dist/data can contain account settings and downloaded skins.
     $options = @('/nologo','/platform:x64','/optimize+','/codepage:65001','/win32manifest:installer\app.manifest',
-                 '/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll')
+                 '/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll','/reference:System.Net.Http.dll')
     $manifest = foreach ($item in $fileMap.GetEnumerator()) {
         $file = $item.Value.Replace('/','\')
         if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing $file. Build Release and run fetch_7z.ps1 first." }
@@ -76,16 +88,39 @@ try {
         }
         foreach ($size in $sizes) { $out.Write([byte[]]$icons[$size]) }
     } finally { $out.Dispose() }
-    $options += @('/win32icon:build\setup\easychanger.ico','installer\SteamConfig.cs','installer\Setup.cs','installer\Window.cs')
+    $options += @('/win32icon:build\setup\easychanger.ico','installer\SteamConfig.cs','installer\Setup.cs','installer\Window.cs',
+                  'installer\Updates.cs','build\setup\ReleaseInfo.cs')
     & $compiler /target:winexe /out:build\setup\EasyChanger-Setup.exe @options
     if ($LASTEXITCODE) { throw 'Setup build failed.' }
+    if ($SignUpdate) {
+        $exe = Get-Item -LiteralPath "$work\EasyChanger-Setup.exe"
+        $hash = (Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash
+        $message = ('EasyChanger-v1', $version, $buildNumber, $exe.Length, $hash) -join [char]10
+        $key = [Security.Cryptography.CngKey]::Open('EasyChanger.GitHub.Releases.v1')
+        try {
+            $blob = $key.Export([Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob)
+            if ([Convert]::ToBase64String($blob) -cne $publicKey) { throw 'Release key mismatch.' }
+            $signer = [Security.Cryptography.ECDsaCng]::new($key)
+            try {
+                $digest = [Security.Cryptography.SHA256]::HashData([Text.Encoding]::ASCII.GetBytes($message))
+                $signature = [Convert]::ToBase64String($signer.SignHash($digest))
+            } finally { $signer.Dispose() }
+        } finally { $key.Dispose() }
+        $message + [char]10 + $signature | Set-Content -LiteralPath "$work\EasyChanger-Update.txt" -Encoding ASCII -NoNewline
+    }
     if ($Test) {
         & $compiler /target:exe /main:SetupTests /out:build\setup\SetupTests.exe @options tests\SetupTests.cs
         if ($LASTEXITCODE) { throw 'Setup test build failed.' }
-        & "$work\SetupTests.exe"
+        if ($SignUpdate) { & "$work\SetupTests.exe" --signed }
+        else { & "$work\SetupTests.exe" }
         if ($LASTEXITCODE) { throw 'Setup tests failed.' }
     }
     Copy-Item -LiteralPath "$work\EasyChanger-Setup.exe" -Destination 'dist\EasyChanger-Setup.exe' -Force
+    if ($SignUpdate) {
+        Copy-Item -LiteralPath "$work\EasyChanger-Update.txt" -Destination 'dist\EasyChanger-Update.txt' -Force
+    } elseif (Test-Path -LiteralPath 'dist\EasyChanger-Update.txt') {
+        Remove-Item -LiteralPath 'dist\EasyChanger-Update.txt'
+    }
     Get-Item -LiteralPath 'dist\EasyChanger-Setup.exe' | Select-Object FullName,Length
 } finally {
     Pop-Location

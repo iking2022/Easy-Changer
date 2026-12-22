@@ -4,6 +4,7 @@ using System.Linq;
 using System.Reflection;
 using System.Drawing;
 using System.Windows.Forms;
+using System.Threading.Tasks;
 using EasyChangerSetup;
 
 internal static class SetupTests
@@ -25,14 +26,59 @@ internal static class SetupTests
     const string Old = "-novid -console";
     const string Example = Head + Key + "\"LaunchOptions\" \"" + Old + "\" } " + Tail;
 
+    static Package CheckRelease(bool signed)
+    {
+        var current = new Version(ReleaseInfo.Version);
+        Check(Package.Newer(current, 2, current, 1), "newer build with same version");
+        Check(!Package.Newer(current, 2, current, 2), "same release");
+        Check(!Package.Newer(current, 1, current, 2), "older build");
+        Check(Package.Newer(new Version("1.10.0"), 1, new Version("1.9.9"), 9), "numeric version order");
+        Check(!Package.Newer(new Version("1.9.9"), 9, new Version("1.10.0"), 1), "reject version downgrade");
+        Func<string, int, Task<byte[]>> unexpected = delegate { throw new Exception("unexpected download"); };
+        Reject(delegate { Package.Check(new byte[1025], unexpected).GetAwaiter().GetResult(); });
+        Reject(delegate { Package.Check(Setup.Utf8.GetBytes("broken"), unexpected).GetAwaiter().GetResult(); });
+        if (!signed) return Package.Local();
+
+        var manifest = File.ReadAllBytes(@"build\setup\EasyChanger-Update.txt");
+        var installer = File.ReadAllBytes(@"build\setup\EasyChanger-Setup.exe");
+        Check(Package.Check(manifest, unexpected).GetAwaiter().GetResult() == null, "skip current build");
+        var changed = Setup.Utf8.GetBytes(Setup.Utf8.GetString(manifest).Replace(ReleaseInfo.Version, "999.0.0"));
+        int requests = 0;
+        Func<string,int,Task<byte[]>> download = (path, limit) => {
+            requests++;
+            Check(path == "download/v"+ReleaseInfo.Version+"/"+Updates.SetupName && limit == installer.Length, "tagged installer");
+            return Task.FromResult(installer);
+        };
+        Reject(delegate { Package.Check(changed, download, 0).GetAwaiter().GetResult(); });
+        Check(requests == 0, "reject unsigned changes before download");
+        Reject(delegate { Package.Check(manifest, (p,n)=>Task.FromResult(new byte[1]), 0).GetAwaiter().GetResult(); });
+        Reject(delegate { Package.Check(manifest, (p,n)=>Task.FromResult(new byte[n]), 0).GetAwaiter().GetResult(); });
+        Reject(delegate { Package.Check(manifest, unexpected, 0).GetAwaiter().GetResult(); });
+        var update = Package.Check(manifest, download, 0).GetAwaiter().GetResult();
+        Check(requests == 1 && update.Installer.SequenceEqual(installer) && update.Build == ReleaseInfo.Build,
+            "verify signed release and load embedded files");
+        return update;
+    }
+
     [STAThread]
-    static int Main()
+    static int Main(string[] args)
     {
         Application.EnableVisualStyles();
         string dir=Path.Combine(Path.GetTempPath(),"easychanger-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         try
         {
+            if (args.Contains("--live"))
+            {
+                var remote = Updates.Latest(delegate {}, 0).GetAwaiter().GetResult();
+                Check(remote != null && remote.Installer.SequenceEqual(File.ReadAllBytes(@"build\setup\EasyChanger-Setup.exe")),
+                    "published installer matches local");
+                Check(Updates.Latest(delegate { throw new Exception("duplicate download"); }).GetAwaiter().GetResult() == null,
+                    "current release does not download again");
+                Console.WriteLine("PASS: verified the published release and same-version update check.");
+                return 0;
+            }
+            var package = CheckRelease(args.Contains("--signed"));
             string dest = Path.Combine(dir,"Моды с пробелами");
             string flags = LaunchOptions.Compose(Old,dest);
             Check(flags=="\""+dest+"\\skinmod_boot.exe\" %command% "+Old,"quote arguments");
@@ -99,6 +145,29 @@ internal static class SetupTests
             Check(File.ReadAllBytes(a).SequenceEqual(same),"repeat launch not duplicated");
             Check(File.ReadAllText(saved)=="test preferences","preferences preserved");
             string dataRoot = Path.Combine(dest,"data");
+            var state = Path.Combine(dest,Updates.StateName);
+            var installedSetup = Path.Combine(dest,Updates.SetupName);
+            var installedBoot = Path.Combine(dest,"skinmod_boot.exe");
+            Check(Updates.Enabled(dest) && File.Exists(installedSetup), "updater installed and enabled");
+            Setup.Apply(user,dest,backup,false,noop,null,false);
+            Check(!Updates.Enabled(dest), "disable launcher update");
+            File.WriteAllText(installedBoot,"old launcher");
+            Updates.Apply(dest,package,noop);
+            Check(File.ReadAllText(installedBoot)=="old launcher","respect opt-out");
+            File.WriteAllText(state,"on\n"+ReleaseInfo.Version+"\n1");
+            int runningChecks=0;
+            Reject(delegate { Updates.Apply(dest,package,delegate { if (++runningChecks==2) throw new IOException("game reopened"); }); });
+            Check(runningChecks==2 && File.ReadAllText(installedBoot)=="old launcher","rollback if game reopened");
+            Check(File.ReadAllText(state).EndsWith("\n1"),"rollback keeps build number");
+            Updates.Apply(dest,package,noop);
+            Check(File.ReadAllBytes(installedBoot).SequenceEqual(File.ReadAllBytes(@"dist\skinmod_boot.exe")), "update launcher");
+            Check(File.ReadAllBytes(installedSetup).SequenceEqual(package.Installer), "update installed setup");
+            Check(File.ReadAllText(saved)=="test preferences" && File.ReadAllBytes(a).SequenceEqual(same),"update preserves profile and settings");
+            var correctState=File.ReadAllText(state);
+            File.WriteAllText(state,"on\n"+ReleaseInfo.Version+"\n"+(ReleaseInfo.Build+1));
+            Reject(delegate { Updates.Apply(dest,package,noop); });
+            Reject(delegate { Setup.Apply(user,dest,backup,false,noop); });
+            File.WriteAllText(state,correctState);
             string preview = @"resources\panorama\images\skinmod\previews\";
             string[] disposable = {
                 @"cache\heroes.json", @"cache\hero_33311.png", @"cache\mod_684741_0.jpg.tmp",
@@ -117,6 +186,7 @@ internal static class SetupTests
                 File.WriteAllText(name,"sample");
             }
             Setup.ClearCache(dest);
+            Check(File.ReadAllText(state)==correctState, "cache cleanup preserves updater preferences");
             Check(disposable.All(f=>!File.Exists(Path.Combine(dataRoot,f))),"temporary cache removed");
             Check(permanent.All(f=>File.ReadAllText(Path.Combine(dataRoot,f))=="sample"),"preserve packages and unrelated files");
             Check(Setup.ClearCache(dest)=="Кэш уже пуст","empty cache");

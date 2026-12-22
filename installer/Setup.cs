@@ -22,6 +22,12 @@ namespace EasyChangerSetup
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
+        public void PutIfChanged(string path, byte[] bytes)
+        {
+            if (File.Exists(path) && new FileInfo(path).Length == bytes.Length &&
+                File.ReadAllBytes(path).SequenceEqual(bytes)) return;
+            Put(path, bytes);
+        }
         public void Put(string path, byte[] bytes, byte[] expected = null)
         {
             string dir = Path.GetDirectoryName(path);
@@ -30,7 +36,10 @@ namespace EasyChangerSetup
                 (File.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0))
                 throw new IOException("Символические ссылки в папке установки не поддерживаются.");
             string temp = Path.Combine(dir, ".easy-" + Guid.NewGuid().ToString("N") + ".tmp");
-            string old = temp + ".old";
+            // Windows keeps the running image locked until exit. Reserve one backup
+            // for self-updates instead of leaving a new locked file on every upgrade.
+            string old = String.Equals(path, Assembly.GetExecutingAssembly().Location, StringComparison.OrdinalIgnoreCase)
+                ? path + ".previous" : temp + ".old";
             try
             {
                 using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -151,9 +160,9 @@ namespace EasyChangerSetup
             return path;
         }
 
-        static byte[] Resource(string name)
+        static byte[] Resource(Assembly source, string name)
         {
-            using (var input = Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
+            using (var input = source.GetManifestResourceStream(name))
             using (var buf = new MemoryStream())
             {
                 if (input == null) throw new InvalidDataException("Пакет установки неполный.");
@@ -161,23 +170,27 @@ namespace EasyChangerSetup
                 return buf.ToArray();
             }
         }
-        static void Extract(string folder, Changes tx)
+        internal static void Extract(string folder, Changes tx, Package package)
         {
-            var lines = Encoding.ASCII.GetString(Resource("payload.list")).Split(new[] {'\r','\n'}, StringSplitOptions.RemoveEmptyEntries);
+            Updates.CheckVersion(folder, package);
+            var lines = Encoding.ASCII.GetString(Resource(package.Resources, "payload.list")).Split(new[] {'\r','\n'}, StringSplitOptions.RemoveEmptyEntries);
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             using (var sha = SHA256.Create())
             foreach (var line in lines)
             {
                 var pair = line.Split('|');
-                if (pair.Length != 2 || !System.Text.RegularExpressions.Regex.IsMatch(pair[0], @"^(?:(?:assets|tools)/)?[A-Za-z0-9_-]+\.[A-Za-z0-9]+$"))
+                if (pair.Length != 2 || !Regex.IsMatch(pair[0], @"\A(?:(?:assets|tools)/)?[A-Za-z0-9_-]+\.[A-Za-z0-9]+\z") ||
+                    !names.Add(pair[0]) || pair[0].Equals(Updates.SetupName, StringComparison.OrdinalIgnoreCase) ||
+                    pair[0].Equals(Updates.StateName, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("Ошибка списка файлов установщика.");
-                byte[] blob = Resource(pair[0]);
+                byte[] blob = Resource(package.Resources, pair[0]);
                 string hash = BitConverter.ToString(sha.ComputeHash(blob)).Replace("-", "");
                 if (hash != pair[1]) throw new InvalidDataException("Повреждён файл " + pair[0]);
                 string path = Path.Combine(folder, pair[0].Replace('/', '\\'));
-                if (File.Exists(path) && new FileInfo(path).Length == blob.Length &&
-                    File.ReadAllBytes(path).SequenceEqual(blob)) continue;
-                tx.Put(path, blob);
+                tx.PutIfChanged(path, blob);
             }
+            if (!names.Contains("skinmod_boot.exe") || !names.Contains("skinmod.dll"))
+                throw new InvalidDataException("Пакет установки неполный.");
         }
 
         // Only the launch line is retained. Never copy a Steam account's full config into the install.
@@ -209,7 +222,8 @@ namespace EasyChangerSetup
             return args.Length > 0 ? args : null;
         }
 
-        public static void Apply(Profile p, string path, string backup, bool restore, Action checkClosed)
+        public static void Apply(Profile p, string path, string backup, bool restore, Action checkClosed,
+                                 Package package = null, bool autoUpdate = true)
         {
             checkClosed();
             byte[] original = File.ReadAllBytes(p.FileName);
@@ -219,7 +233,11 @@ namespace EasyChangerSetup
             string next = restore ? Restore(p, backup) : LaunchOptions.Compose(p.Launch, folder);
             using (var tx = new Changes())
             {
-                if (!restore) Extract(folder, tx);
+                if (!restore)
+                {
+                    if (package == null) package = Package.Local();
+                    Extract(folder, tx, package);
+                }
                 if (next != p.Launch)
                 {
                     var updated = cfg.WithLaunch(next);
@@ -229,6 +247,7 @@ namespace EasyChangerSetup
                     tx.Put(p.FileName, Utf8.GetBytes(updated), original);
                     if (ReadConfig(p.FileName) != updated) throw new IOException("Ошибка проверки сохранённых параметров.");
                 }
+                if (!restore) Updates.WriteState(folder, tx, package, autoUpdate);
                 tx.Commit();
             }
             p.Launch = next;

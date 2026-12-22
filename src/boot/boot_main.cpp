@@ -13,6 +13,29 @@ namespace {
 
 constexpr DWORD kModuleWaitTimeoutMs = 90000;
 
+// Only installations created by Setup have an update preference and a local installer.
+// The game command line is never passed to Setup.
+bool OpenSetup(const std::filesystem::path& dir, bool afterGame) {
+    if (dir.empty()) return false;
+    const auto setup = dir / L"EasyChanger-Setup.exe";
+    for (const auto& file : {dir / L"easychanger.update", setup}) {
+        const DWORD attr = GetFileAttributesW(file.c_str());
+        if (attr == INVALID_FILE_ATTRIBUTES ||
+            (attr & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) return false;
+    }
+
+    std::wstring command = L"\"" + setup.wstring() + L"\"";
+    if (afterGame) command += L" --after-game";
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessW(setup.c_str(), command.data(), nullptr, nullptr, FALSE, 0,
+                        nullptr, dir.c_str(), &startup, &process)) return false;
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    return true;
+}
+
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
@@ -25,6 +48,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
 
     const std::filesystem::path bootDir = Paths::ModuleDir(nullptr);
     if (argc < 2) {
+        LocalFree(argv);
+        if (OpenSetup(bootDir, false)) return 0;
         const std::filesystem::path selfExe = bootDir / L"skinmod_boot.exe";
         const std::wstring launchLine = L"\"" + selfExe.wstring() + L"\" %command%";
         const std::wstring msg =
@@ -33,7 +58,6 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             L"Paste this line into Steam -> Deadlock -> Properties -> Launch Options:\n\n" +
             launchLine +
             L"\n\nTip: Run setup.bat to copy this line to your clipboard automatically.";
-        LocalFree(argv);
         MessageBoxW(nullptr, msg.c_str(), L"easychanger", MB_OK | MB_ICONINFORMATION);
         return 0;
     }
@@ -64,5 +88,6 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         OutputDebugStringW((L"[skinmod_boot] " + res.error + L"\n").c_str());
     }
 
+    if (res.started) OpenSetup(bootDir, true);
     return static_cast<int>(res.exitCode);
 }

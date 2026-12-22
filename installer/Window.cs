@@ -7,10 +7,11 @@ using System.Windows.Forms;
 using System.Reflection;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 
 [assembly: AssemblyTitle("easychanger — установка")]
 [assembly: AssemblyProduct("easychanger")]
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyVersion(EasyChangerSetup.ReleaseInfo.Version + ".0")]
 
 namespace EasyChangerSetup
 {
@@ -23,10 +24,12 @@ namespace EasyChangerSetup
 
         readonly ComboBox profiles = new ComboBox();
         readonly TextBox folder = new TextBox(), line = new TextBox();
-        readonly Label note;
+        readonly Label note, updateStatus;
+        readonly CheckBox automatic = new CheckBox();
         readonly Button install, restore, browse, refresh, clearCache;
         readonly string steam;
-        bool busy;
+        bool busy, checking;
+        Package update;
         Profile Selected { get { return profiles.SelectedItem as Profile; } }
 
         public Window(string steamPath)
@@ -41,7 +44,7 @@ namespace EasyChangerSetup
             StartPosition = FormStartPosition.CenterScreen;
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
-            ClientSize = new Size(636, 560);
+            ClientSize = new Size(636, 624);
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
 
             var header = PanelAt(0,0,636,72,Bar);
@@ -57,7 +60,7 @@ namespace EasyChangerSetup
             };
             header.Controls.Add(logo);
             Caption(header,"easychanger",72,12,270,45,17,true,Ink);
-            var badge=Caption(header,"DEADLOCK",475,16,134,40,9,true,Accent);
+            var badge=Caption(header,"DEADLOCK   /   " + ReleaseInfo.Version,390,16,219,40,9,true,Accent);
             badge.TextAlign=ContentAlignment.MiddleRight;
             PanelAt(0,72,636,1,Border);
             Caption(this,"Профиль Steam",26,88,578,25,11,true,Ink);
@@ -96,9 +99,15 @@ namespace EasyChangerSetup
             Input(line,preview,10,9,564,45,Bar,Accent);
             Caption(this,"Steam запустит игру через easychanger. Загрузчик подключит мод к Deadlock.\nИзменится только выбранный профиль. Прежняя строка сохранится для отката.",
                 26,352,584,54,9.5f,false,Muted);
-            note=Caption(this,"",26,410,584,57,10,false,Accent);
-            PanelAt(0,478,636,1,Border);
-            var footer = PanelAt(0,479,636,81,Bar);
+            automatic.Text = "Автоматически обновлять easychanger после выхода из игры";
+            automatic.Checked = true;
+            automatic.FlatStyle = FlatStyle.Flat;
+            automatic.SetBounds(29,410,580,27);
+            Controls.Add(automatic);
+            updateStatus=Caption(this,"Версия " + ReleaseInfo.Version,26,438,584,26,9.5f,false,Muted);
+            note=Caption(this,"",26,474,584,57,10,false,Accent);
+            PanelAt(0,542,636,1,Border);
+            var footer = PanelAt(0,543,636,81,Bar);
             restore = ActionButton(footer,"Вернуть запуск",26,19,150,42,false);
             clearCache = ActionButton(footer,"Очистить кэш",185,19,135,42,false);
             clearCache.Click += delegate { Clean(); };
@@ -108,7 +117,11 @@ namespace EasyChangerSetup
             CancelButton=cancel;
             refresh.Click += delegate { LoadProfiles(); };
             profiles.SelectedIndexChanged += delegate { ResetFolder(); };
-            folder.TextChanged += delegate { Preview(); };
+            folder.TextChanged += delegate {
+                try { automatic.Checked = Updates.Enabled(Setup.Folder(folder.Text)); }
+                catch { automatic.Checked = true; }
+                Preview();
+            };
             browse.Click += delegate {
                 using (var dlg = new FolderBrowserDialog()) {
                     dlg.Description="Выбери диск или родительскую папку для easychanger";
@@ -162,6 +175,33 @@ namespace EasyChangerSetup
             note.ForeColor=error?Red:Accent;
             note.Text=text;
         }
+        async void CheckUpdates(object sender, EventArgs args)
+        {
+            checking = true;
+            install.Enabled = false;
+            updateStatus.Text = "Проверяю обновления на GitHub…";
+            var progress = new Progress<string>(text => { if (!IsDisposed && checking) updateStatus.Text = text; });
+            try
+            {
+                update = await Updates.Latest(() => ((IProgress<string>)progress).Report("Скачиваю обновление с GitHub…"));
+                if (IsDisposed) return;
+                updateStatus.Text = update == null ? "Установщик актуален  ·  " + ReleaseInfo.Version :
+                    "Загружена новая сборка " + update.Version + ". Она будет установлена при подтверждении.";
+            }
+            catch (Exception ex)
+            {
+                if (IsDisposed) return;
+                updateStatus.ForeColor = Muted;
+                updateStatus.Text = (ex is System.Net.Http.HttpRequestException || ex is TaskCanceledException ?
+                    "GitHub недоступен." : "Обновление не прошло проверку.") +
+                    " Доступна встроенная версия " + ReleaseInfo.Version + ".";
+            }
+            finally
+            {
+                checking = false;
+                if (!IsDisposed) Preview();
+            }
+        }
         internal void LoadProfiles()
         {
             try
@@ -202,7 +242,7 @@ namespace EasyChangerSetup
                 clearCache.Visible=File.Exists(Path.Combine(dest,"skinmod_boot.exe")) &&
                     File.Exists(Path.Combine(dest,"skinmod.dll"));
                 line.Text=LaunchOptions.Compose(p.Launch,dest);
-                install.Enabled=true;
+                install.Enabled=!checking;
                 if(p.Existing!=null && !String.Equals(dest,p.Existing,StringComparison.OrdinalIgnoreCase))
                     Status("Скачанные скины и настройки останутся в прежней папке.",false);
                 else if(p.Existing!=null)
@@ -236,15 +276,20 @@ namespace EasyChangerSetup
             foreach (var proc in all) proc.Dispose();
             return all.Length>0;
         }
+        internal static void CheckGameClosed()
+        {
+            if(Running("deadlock") || Running("skinmod_boot"))
+                throw new IOException("Закрой Deadlock и повтори установку.");
+        }
         static void CheckClosed()
         {
-            if(Running("deadlock")) throw new IOException("Закрой Deadlock и повтори установку.");
+            CheckGameClosed();
             if(Running("steam")) throw new IOException("Выйди из Steam через меню «Steam → Выход» и повтори попытку.");
         }
         void Run(bool undo)
         {
             var p=Selected;
-            if (p==null || busy) return;
+            if (p==null || busy || (!undo && checking)) return;
             string backup=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "EasyChangerSetup","backups",p.Id+".bin");
             try
@@ -267,14 +312,14 @@ namespace EasyChangerSetup
                     using(var s=Process.Start(new ProcessStartInfo(exe,"-shutdown"){UseShellExecute=false,WorkingDirectory=steam})) {}
                     busy=true;
                     Status("Ожидаю завершения Steam…",false);
-                    profiles.Enabled=folder.Enabled=browse.Enabled=refresh.Enabled=restore.Enabled=install.Enabled=false;
+                    automatic.Enabled=profiles.Enabled=folder.Enabled=browse.Enabled=refresh.Enabled=restore.Enabled=install.Enabled=false;
                     var timer=new System.Windows.Forms.Timer {Interval=500};
                     int ticks=0;
                     timer.Tick+=delegate {
                         if (!IsDisposed && Running("steam") && ++ticks<100) return;
                         timer.Stop();timer.Dispose();
                         if (IsDisposed) return;
-                        profiles.Enabled=folder.Enabled=browse.Enabled=refresh.Enabled=restore.Enabled=install.Enabled=true;
+                        automatic.Enabled=profiles.Enabled=folder.Enabled=browse.Enabled=refresh.Enabled=restore.Enabled=install.Enabled=true;
                         Install(p,backup,undo);
                     };
                     timer.Start();
@@ -290,7 +335,7 @@ namespace EasyChangerSetup
             {
                 busy=true;
                 UseWaitCursor=true;
-                Setup.Apply(p,folder.Text,backup,undo,CheckClosed);
+                Setup.Apply(p,folder.Text,backup,undo,CheckClosed,update,automatic.Checked);
                 UseWaitCursor=false;
                 MessageBox.Show(this,undo?"Параметры запуска Deadlock восстановлены.":"Готово! Запусти Deadlock из Steam с профилем "+p.Name+".\n\nF6 открывает меню easychanger.",
                     Text,MessageBoxButtons.OK,MessageBoxIcon.Information);
@@ -301,18 +346,25 @@ namespace EasyChangerSetup
         }
 
         [STAThread]
-        static void Main()
+        static void Main(string[] args)
         {
+            if (args.Length == 1 && args[0] == "--after-game")
+            {
+                try { Updates.AfterGame(); }
+                catch (Exception ex) { Trace.WriteLine(ex.Message); }
+                return;
+            }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             bool first;
-            using (var guard = new Mutex(true,@"Local\EasyChangerSetup",out first))
+            using (var guard = new Mutex(true,Updates.MutexName,out first))
             {
                 if (!first) { MessageBox.Show("Установщик уже открыт.","easychanger"); return; }
                 try
                 {
                     var win=new Window(Profile.SteamFolder());
                     win.LoadProfiles();
+                    win.Shown += win.CheckUpdates;
                     Application.Run(win);
                 }
                 catch(Exception e) { MessageBox.Show(e.Message,"easychanger",MessageBoxButtons.OK,MessageBoxIcon.Error); }
