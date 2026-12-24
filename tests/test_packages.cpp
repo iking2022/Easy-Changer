@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -140,6 +141,7 @@ struct VpkEntryInput {
     std::string name;
     std::vector<char> bytes;
     std::vector<char> preload;
+    std::optional<uint32_t> offset = std::nullopt;
 };
 
 // Builds a synthetic VPK v2 archive in memory and writes it to disk.
@@ -166,7 +168,7 @@ void WriteVpkV2(const fs::path& path, const std::vector<VpkEntryInput>& entries)
         AppendU16(tree, static_cast<uint16_t>(e.preload.size()));
         AppendU16(tree, 0x7fff);
         const uint32_t offsetPos = static_cast<uint32_t>(tree.size());
-        AppendU32(tree, bodyCursor);
+        AppendU32(tree, e.offset.value_or(bodyCursor));
         AppendU32(tree, static_cast<uint32_t>(e.bytes.size()));
         AppendU16(tree, 0xffff);
         if (!e.preload.empty()) {
@@ -487,6 +489,8 @@ int main(int argc, char** argv) try {
         const fs::path vpkPath = caseDir / "haze_skin.vpk";
 
         WriteVpkV2(vpkPath, {
+            // Punkchild Haze stores its empty top-level readme with an unused offset.
+            {"txt", " ", "readme", {}, {}, UINT32_MAX},
             {"vmdl_c", "models/heroes_wip/haze", "haze", modelBytes, {}},
             {"txt", "models/heroes_wip/haze", "readme", {'h', 'i'}, {}},
         });
@@ -505,6 +509,13 @@ int main(int argc, char** argv) try {
         const fs::path diskPath = mountedDir / fs::path(route.replacement + "_c");
         REQUIRE(fs::exists(diskPath));
         REQUIRE(ReadAllBytes(diskPath) == modelBytes);
+
+        // A resource stored entirely in the tree also has no body to seek to.
+        const auto preloaded = caseDir / "preloaded.vpk";
+        WriteVpkV2(preloaded, {{"vmdl_c", "models", "hero", {}, modelBytes, UINT32_MAX}});
+        const auto fromTree = SkinPackages::Import(preloaded, cacheDir, mountedDir, "mod1_preloaded");
+        REQUIRE(fromTree.size() == 1 && fromTree[0].routes->size() == 1);
+        REQUIRE(ReadAllBytes(mountedDir / (fromTree[0].routes->front().replacement + "_c")) == modelBytes);
 
         // Also verify preload splitting + _psd.vtex alias + automatic PNG export for panorama/images/.
         const fs::path preloadPng = caseDir / "portrait_src.png";
@@ -593,6 +604,11 @@ int main(int argc, char** argv) try {
             REQUIRE(threw);
             REQUIRE(!fs::exists(dir / "mounted"));
         };
+
+        // With even one byte of body data, the sentinel is out of bounds.
+        WriteVpkV2(vpk, {{"txt", " ", "readme", {'a'}, {}, UINT32_MAX},
+                         {"vmdl_c", "models", "hero", modelBytes, {}}});
+        reject(ReadAllBytes(vpk));
 
         WriteVpkV2(vpk, {{"vmdl_c", "models", "hero", {}, modelBytes}});
         auto shortTree = ReadAllBytes(vpk);

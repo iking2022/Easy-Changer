@@ -237,7 +237,8 @@ Resources VPK(const fs::path& path) {
                 if (Read<uint16_t>(in) != 0xffff) {
                     throw std::runtime_error("Invalid VPK entry");
                 }
-                if (index == 0x7fff && uint64_t(offset) + length > inlineBytes) {
+                // Empty and preload-only entries can use 0xffffffff as an unused body offset.
+                if (length != 0 && index == 0x7fff && uint64_t(offset) + length > inlineBytes) {
                     throw std::runtime_error("Invalid VPK inline data range");
                 }
                 std::vector<char> data(preload);
@@ -255,21 +256,23 @@ Resources VPK(const fs::path& path) {
                 if (total > kMaxBytes || resources.size() >= 20000) {
                     throw std::runtime_error("Skin package is too large");
                 }
-                fs::path segment = path;
-                uint64_t start = offset;
-                if (index == 0x7fff) {
-                    start += header + treeBytes;
-                } else {
-                    auto stem = path.stem().wstring();
-                    if (stem.ends_with(L"_dir")) {
-                        stem.resize(stem.size() - 4);
+                if (length != 0) {
+                    fs::path segment = path;
+                    uint64_t start = offset;
+                    if (index == 0x7fff) {
+                        start += header + treeBytes;
+                    } else {
+                        auto stem = path.stem().wstring();
+                        if (stem.ends_with(L"_dir")) {
+                            stem.resize(stem.size() - 4);
+                        }
+                        wchar_t suffix[24];
+                        std::swprintf(suffix, sizeof(suffix) / sizeof(suffix[0]), L"_%03u.vpk", static_cast<unsigned>(index));
+                        segment = path.parent_path() / (stem + suffix);
                     }
-                    wchar_t suffix[24];
-                    std::swprintf(suffix, sizeof(suffix) / sizeof(suffix[0]), L"_%03u.vpk", static_cast<unsigned>(index));
-                    segment = path.parent_path() / (stem + suffix);
+                    auto body = Bytes(segment, start, length);
+                    data.insert(data.end(), body.begin(), body.end());
                 }
-                auto body = Bytes(segment, start, length);
-                data.insert(data.end(), body.begin(), body.end());
                 if (CRC(data) != crc) {
                     throw std::runtime_error("VPK resource checksum failed");
                 }

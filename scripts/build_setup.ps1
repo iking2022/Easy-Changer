@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param([switch]$Test, [switch]$SignUpdate)
 $ErrorActionPreference = 'Stop'
-$version = '1.1.0'
+$version = '1.1.1'
 $buildNumber = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
 $publicKey = 'RUNTMSAAAABIWuvhfgJCQUDIJE3xP/cxdN1GNgsM0+2ZdWqyMo/hoxNj3xe8Z/2rcyMBldy0GGllliIC8VBI4hLl5YqdS/ne'
 $root = Split-Path -Parent $PSScriptRoot
