@@ -896,6 +896,7 @@ void PushSnapshotIfDue(void* hudPanel, void* dashboardPanel, uint64_t now) {
     if (!hudPanel && !dashboardPanel) {
         return;
     }
+    SkinCatalog::PollServers(now);
     const uint64_t rev = SkinCatalog::Revision();
     if (!g_forcePush && (rev == g_lastPushedRev || (now - g_lastPushMs) < kPushIntervalMs)) {
         return;

@@ -146,6 +146,26 @@ int main(int argc, char** argv) {
     _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
 
+    {
+        UiController::Actions actions;
+        std::string choice;
+        int requests = 0;
+        actions.refreshServers = [&] { ++requests; };
+        actions.setServer = [&](const std::string& value) { choice = value; };
+        assert(UiController::DispatchJson(R"({"cmd":"refresh_servers"})", actions).ok);
+        assert(requests == 1);
+        for (const std::string value : {"auto", "EU", "NA", "ord", "sto,dhel", "sto,sto2,dsto,hel,dhel,waw", "fsn,eat", "sto2"}) {
+            assert(UiController::DispatchJson(Json{{"cmd","set_server"},{"choice",value}}.dump(), actions).ok);
+            assert(choice == value);
+        }
+        for (const std::string value : {"", "xx", "ZZ", "fra;quit", "127.0.0.1", "unknown",
+                                        "RU", "sto2,EU", "sto,sto", "fra,", "ord,unlisted"}) {
+            assert(!UiController::DispatchJson(Json{{"cmd","set_server"},{"choice",value}}.dump(), actions).ok);
+            assert(choice == "sto2");
+        }
+        assert(!UiController::DispatchJson(R"({"cmd":"set_server","choice":"EU","extra":0})", actions).ok);
+    }
+
     // 1. Every documented RPC action routes with exact arguments.
     {
         RecordedCalls rec;

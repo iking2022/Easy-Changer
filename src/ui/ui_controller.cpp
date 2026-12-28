@@ -9,6 +9,7 @@
 
 #include "ui/ui_controller.h"
 #include "catalog/catalog.h"
+#include "catalog/servers.h"
 #include "nlohmann/json.hpp"
 
 #include <climits>
@@ -127,6 +128,20 @@ DispatchResult DispatchJson(const std::string& rawJson, const Actions& actions) 
     std::string cmd;
     if (!TryReadString(doc, "cmd", cmd, true) || cmd.empty()) {
         return Fail("Missing or invalid cmd");
+    }
+
+    if (cmd == "refresh_servers") {
+        if (doc.size() != 1) return Fail("Unexpected refresh_servers arguments");
+        if (actions.refreshServers) actions.refreshServers();
+        return {true, {}};
+    }
+
+    if (cmd == "set_server") {
+        std::string choice;
+        if (doc.size() != 2 || !TryReadString(doc, "choice", choice, true) || !ServerPicker::Valid(choice))
+            return Fail("Invalid server choice");
+        if (actions.setServer) actions.setServer(choice);
+        return {true, {}};
     }
 
     if (cmd == "clear_cache") {
@@ -268,6 +283,8 @@ Actions DefaultActions() {
     Actions a;
     a.refreshHeroes = [] { SkinCatalog::RefreshHeroes(); };
     a.clearCache = [] { SkinCatalog::ClearCache(); };
+    a.refreshServers = [] { SkinCatalog::RefreshServers(); };
+    a.setServer = [](const std::string& key) { SkinCatalog::SetServer(key); };
     a.browse = [](int category, int page, const std::string& search, int sort) {
         SkinCatalog::Browse(category, page, search, sort);
     };

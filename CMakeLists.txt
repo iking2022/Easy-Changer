@@ -79,6 +79,7 @@ add_dependencies(test_boot test_boot_target)
 add_test(NAME test_boot COMMAND test_boot $<TARGET_FILE:test_boot_target>)
 
 add_library(skinmod_catalog STATIC
+    src/catalog/servers.cpp
     src/catalog/packages.cpp
     src/catalog/images.cpp
     src/catalog/catalog.cpp
@@ -91,6 +92,10 @@ target_link_libraries(skinmod_catalog PUBLIC
     windowscodecs
     ole32
 )
+
+add_executable(test_servers tests/test_servers.cpp)
+target_link_libraries(test_servers PRIVATE skinmod_catalog)
+add_test(NAME test_servers COMMAND test_servers)
 
 add_executable(test_packages
     tests/test_packages.cpp

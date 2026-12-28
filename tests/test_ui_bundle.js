@@ -71,6 +71,166 @@ const snap = {
 };
 
 {
+    const { click, update, get, messages } = mount("CitadelDashboardRoot");
+    const servers = {
+        ready: true, choice: "auto", active: [], nodes: [
+            { region: "EU", code: "fra", city: "Франкфурт", ping: 47 },
+            { region: "NA", code: "ord", city: "Чикаго", ping: 131 },
+            { region: "EU", code: "waw", city: "Варшава", ping: 29 },
+            { region: "EU", code: "sto", city: "Стокгольм · Киста", ping: 45 },
+            { region: "EU", code: "sto2", city: "Стокгольм · Бромма", ping: 36 },
+            { region: "EU", code: "dsto", city: "Стокгольм · 3", ping: 34 },
+            { region: "EU", code: "hel", city: "Хельсинки", ping: 30 },
+            { region: "EU", code: "dhel", city: "Хельсинки · 2", ping: 32 },
+            { region: "EU", code: "lhr", city: "Лондон", ping: 89 },
+            { region: "SA", code: "gru", city: "Сан-Паулу", ping: 200 }
+        ]
+    };
+    update({ ...snap, servers });
+    click("SkinModTriggerBtn");
+    click("SkinModTabServers");
+    assert.deepEqual(messages.at(-1), { cmd: "refresh_servers" });
+    assert.ok(get("SkinModServer_ord").tree().some(p => p.text === "NA · Чикаго"));
+    const marked = code => get("SkinModServer_" + code).tree().some(p => p.text === "RU?");
+    assert.ok(marked("sto") && marked("sto2") && marked("dsto") && marked("hel") && marked("dhel") && marked("waw"));
+    assert.ok(!marked("ord") && !marked("lhr") && !marked("fra"));
+    assert.match(get("SkinModRouteHint").text, /отзыв/i);
+    const filter = get("SkinModHeroFilter");
+    filter.text = "RU";
+    filter.events.ontextentrychange();
+    assert.ok(get("SkinModServer_dhel") && get("SkinModServer_dsto") && !get("SkinModServer_gru"));
+    click("SkinModRegion_EU");
+    const before = messages.length;
+    click("SkinModRegion_RU");
+    assert.ok(get("SkinModRegion_RU").tree().some(p => p.text === "6"));
+    assert.ok(get("SkinModServer_sto") && get("SkinModServer_sto2") && get("SkinModServer_dsto") &&
+              get("SkinModServer_hel") && get("SkinModServer_dhel") && get("SkinModServer_waw"));
+    assert.ok(!get("SkinModServer_ord") && !get("SkinModServer_lhr"));
+    assert.equal(get("SkinModApplyServer").enabled, false);
+    click("SkinModApplyServer");
+    assert.equal(messages.length, before, "RU is a list filter, never a Steam region");
+    click("SkinModServer_dhel");
+    assert.match(get("SkinModRouteTitle").text, /EU · Хельсинки/);
+    assert.match(get("SkinModRouteHint").text, /не гарантирует/);
+    click("SkinModApplyServer");
+    assert.deepEqual(messages.at(-1), { cmd: "set_server", choice: "dhel" });
+    filter.text = "Стокгольм";
+    filter.events.ontextentrychange();
+    assert.ok(get("SkinModServer_sto") && !get("SkinModServer_dhel"));
+    assert.equal(get("SkinModApplyServer").enabled, false, "do not apply a hidden city");
+    filter.text = "";
+    filter.events.ontextentrychange();
+    click("SkinModServer_dhel");
+    update({ ...snap, servers: { ...servers, nodes: servers.nodes.slice(0, 2) } });
+    assert.equal(get("SkinModRegion_RU").enabled, false);
+    assert.equal(get("SkinModApplyServer").enabled, false);
+    assert.ok(!get("SkinModServer_dhel"));
+    update({ ...snap, servers });
+    click("SkinModServer_waw");
+    click("SkinModApplyServer");
+    assert.deepEqual(messages.at(-1), { cmd: "set_server", choice: "waw" });
+    click("SkinModClearServers");
+    click("SkinModRegion_EU");
+    filter.text = "русский подбор";
+    filter.events.ontextentrychange();
+    assert.ok(get("SkinModServer_waw") && !get("SkinModServer_fra"));
+    assert.equal(get("SkinModApplyServer").enabled, false, "search must not apply the previous region");
+    click("SkinModRegion_EU");
+    assert.ok(get("SkinModServer_fra").tree().some(p => p.text === "EU · Франкфурт"));
+    assert.ok(!get("SkinModServer_ord"));
+    assert.match(get("SkinModRouteTitle").text, /Регион EU.*8 серв/);
+    assert.match(get("SkinModRouteHint").text, /одновременно на всех выбранных серверах/);
+    filter.text = "WAw";
+    filter.events.ontextentrychange();
+    assert.ok(get("SkinModServer_waw") && !get("SkinModServer_fra"));
+    filter.text = "";
+    filter.events.ontextentrychange();
+    click("SkinModApplyServer");
+    assert.deepEqual(messages.at(-1), { cmd: "set_server", choice: "EU" });
+    update({ ...snap, servers: { ...servers, choice: "EU", active: ["fra", "waw", "sto2"] } });
+    assert.ok(get("SkinModServer_fra").tree().some(p => p.text && p.text.includes("Активен")));
+    assert.ok(get("SkinModServer_waw").tree().some(p => p.text && p.text.includes("Активен")));
+    assert.ok(get("SkinModServer_sto2").tree().some(p => p.text && p.text.includes("Активен")));
+    click("SkinModServer_fra");
+    click("SkinModApplyServer");
+    assert.deepEqual(messages.at(-1), { cmd: "set_server", choice: "fra" });
+    update({ ...snap, enabled: false, servers: { ...servers, choice: "fra", active: ["fra"] } });
+    assert.match(get("SkinModStatus").text, /Франкфурт/);
+    click("SkinModServerAuto");
+    assert.deepEqual(messages.at(-1), { cmd: "set_server", choice: "auto" });
+    update({ ...snap, servers: { ...servers, error: "Steam недоступен", nodes: [], ready: false } });
+    assert.equal(get("SkinModStatus").text, "Steam недоступен");
+    assert.equal(get("SkinModApplyServer").enabled, false);
+    click("SkinModTabHeroes");
+    assert.equal(get("SkinModServerView").visible, false);
+    assert.equal(get("SkinModApplyServer").visible, false);
+}
+
+{
+    const { click, update, get, messages } = mount("CitadelDashboardRoot");
+    const servers = {
+        ready: true, choice: "auto", active: [], nodes: [
+            { region: "EU", code: "fra", city: "Франкфурт", ping: 8 },
+            { region: "EU", code: "sto2", city: "Стокгольм · Бромма", ping: 45 },
+            { region: "EU", code: "dhel", city: "Хельсинки · 2", ping: 29 },
+            { region: "NA", code: "ord", city: "Чикаго", ping: 99 }
+        ]
+    };
+    update({ ...snap, servers });
+    click("SkinModTriggerBtn");
+    click("SkinModTabServers");
+    click("SkinModRegion_RU");
+    click("SkinModServer_sto2");
+    const filter = get("SkinModHeroFilter");
+    filter.text = "Хельсинки";
+    filter.events.ontextentrychange();
+    assert.equal(get("SkinModApplyServer").enabled, false);
+    click("SkinModServer_dhel");
+    click("SkinModRegion_NA");
+    click("SkinModServer_ord");
+    click("SkinModRegion_picked");
+    assert.ok(get("SkinModRegion_picked").tree().some(p => p.text === "3"));
+    assert.ok(get("SkinModServer_sto2") && get("SkinModServer_dhel") && !get("SkinModServer_fra"));
+    assert.match(get("SkinModRouteTitle").text, /Хельсинки.*Стокгольм.*Чикаго/);
+    assert.doesNotMatch(get("SkinModRouteTitle").text, /Лучший пинг/);
+    assert.match(get("SkinModRouteHint").text, /одновременно на всех выбранных серверах/);
+    click("SkinModServer_ord");
+    assert.ok(!get("SkinModServer_ord"));
+    assert.equal(messages.filter(m => m.cmd === "set_server").length, 0);
+    click("SkinModApplyServer");
+    assert.deepEqual(messages.at(-1), { cmd: "set_server", choice: "sto2,dhel" });
+    const saved = { ...servers, choice: "sto2,dhel", active: ["sto2", "dhel"] };
+    update({ ...snap, servers: saved });
+    click("SkinModTabHeroes");
+    click("SkinModTabServers");
+    click("SkinModRegion_picked");
+    assert.ok(get("SkinModServer_sto2") && get("SkinModServer_dhel"));
+    assert.ok(get("SkinModServer_sto2").tree().some(p => p.text && p.text.includes("Активен")));
+    assert.ok(get("SkinModServer_dhel").tree().some(p => p.text && p.text.includes("Активен")));
+    assert.match(get("SkinModStatus").text, /Поиск на 2 серверах/);
+    assert.match(get("SkinModStatus").text, /Хельсинки/);
+    assert.match(get("SkinModStatus").text, /Стокгольм/);
+    update({ ...snap, servers: { ...saved, active: ["sto2"], nodes: servers.nodes.filter(n => n.code !== "dhel") } });
+    assert.match(get("SkinModRouteTitle").text, /Стокгольм/);
+    assert.ok(get("SkinModServer_dhel"), "a saved node missing from Steam must be removable");
+    click("SkinModServer_dhel");
+    click("SkinModApplyServer");
+    assert.deepEqual(messages.at(-1), { cmd: "set_server", choice: "sto2" });
+    click("SkinModServer_sto2");
+    assert.equal(get("SkinModApplyServer").enabled, false);
+    assert.equal(get("SkinModRegion_picked").enabled, false);
+    click("SkinModServerAuto");
+    assert.deepEqual(messages.at(-1), { cmd: "set_server", choice: "auto" });
+    update({ ...snap, servers });
+    click("SkinModServer_sto2");
+    click("SkinModServer_dhel");
+    update({ ...snap, servers: { ...servers, nodes: servers.nodes.map(n => ({...n, ping: -2})) } });
+    assert.equal(get("SkinModApplyServer").enabled, false);
+    click("SkinModClearServers");
+    assert.equal(get("SkinModRegion_picked").enabled, false);
+}
+
+{
     const { click, update, get, root, messages, tick } = mount("CitadelDashboardRoot");
     const catalog = {
         atlasReady: true, enabled: true, hotkey: 117,

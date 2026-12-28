@@ -225,12 +225,14 @@ int main(int argc, char** argv) {
     {
         const fs::path corruptData = tempRoot / "corrupt_data";
         WriteText(corruptData / "config.json", "{broken json");
+        WriteText(corruptData / "servers.json", R"({"choice":"unlisted"})");
 
         SkinCatalog::Initialize(assetsDir, corruptData, true);
         const auto snap = SkinCatalog::Get();
         assert(snap.initialized);
         assert(snap.enabled);
         assert(snap.choices.empty());
+        assert(Json::parse(SkinCatalog::SnapshotJson()).at("servers").at("choice") == "auto");
         assert(!snap.heroes.empty());
         assert(SkinCatalog::ToggleKey() == VK_F6);
         SkinCatalog::Shutdown();
@@ -256,6 +258,7 @@ int main(int argc, char** argv) {
                           "materials/skybox/sky_dl_dusk03.vmat",
                           "materials/skinmod/600744_1514334_abcdef012345_3/22222222.vmat");
 
+        WriteText(roundTripData / "servers.json", R"({"choice":"sto2"})");
         SkinCatalog::Initialize(assetsDir, roundTripData, true);
         assert(SkinCatalog::Get().initialized);
         assert(SkinCatalog::Get().downloads.size() == 2);
@@ -271,6 +274,9 @@ int main(int argc, char** argv) {
         // Re-initialize offline and verify persisted state.
         SkinCatalog::Initialize(assetsDir, roundTripData, true);
         const auto reloaded = SkinCatalog::Get();
+        const auto servers = Json::parse(SkinCatalog::SnapshotJson()).at("servers");
+        assert(servers.at("choice") == "sto2" && servers.at("active").is_array() &&
+               servers.at("active").empty() && servers.at("pending") == true);
         assert(reloaded.initialized);
         assert(!reloaded.enabled);
         assert(reloaded.choices.size() == 2);
@@ -285,11 +291,14 @@ int main(int argc, char** argv) {
         SkinCatalog::Shutdown();
 
         // Verify custom hotkey persistence from config.json survives re-initialization and SaveJson.
+        WriteText(roundTripData / "servers.json", R"({"choice":"sto2,dsto,hel,dhel,waw"})");
         auto cfg = Json::parse(ReadText(roundTripData / "config.json"));
         cfg["hotkey"] = VK_F7;
         WriteText(roundTripData / "config.json", cfg.dump(2));
 
         SkinCatalog::Initialize(assetsDir, roundTripData, true);
+        const auto multiple = Json::parse(SkinCatalog::SnapshotJson()).at("servers");
+        assert(multiple.at("choice") == "sto2,dsto,hel,dhel,waw" && multiple.at("pending") == true);
         assert(SkinCatalog::ToggleKey() == VK_F7);
         assert(SkinCatalog::SetEnabled(true));
         SkinCatalog::Shutdown();

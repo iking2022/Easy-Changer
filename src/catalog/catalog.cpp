@@ -10,6 +10,7 @@
 
 #include "catalog/catalog.h"
 #include "catalog/images.h"
+#include "catalog/servers.h"
 #include "catalog/transfer.h"
 #include "core/log.h"
 #include "nlohmann/json.hpp"
@@ -54,6 +55,10 @@ constexpr const char* kMapSkies[] = {
 };
 
 Snapshot state;
+ServerPicker::Controller servers;
+std::atomic<uint64_t> nextServerPoll{0};
+int serverPollsLeft = 0;
+constexpr int kServerPolls = 20;
 fs::path g_assetsDir;
 fs::path g_dataDir;
 bool g_offline = true;
@@ -1322,6 +1327,9 @@ void Initialize(const fs::path& assetsDir, const fs::path& dataDir, bool offline
     g_offline = offline;
 
     state = Snapshot{};
+    servers = {};
+    nextServerPoll = 0;
+    serverPollsLeft = 0;
     state.hotkey = VK_F6;
     details.clear();
     heroPortraits.clear();
@@ -1363,6 +1371,15 @@ void Initialize(const fs::path& assetsDir, const fs::path& dataDir, bool offline
         }
 
         LoadDownloads(g_dataDir);
+
+        const auto route = ReadJson(g_dataDir / "servers.json");
+        if (route.is_object() && route.contains("choice") && route["choice"].is_string()) {
+            servers.Restore(route["choice"].get<std::string>());
+            if (servers.pending && !g_offline) {
+                serverPollsLeft = kServerPolls;
+                nextServerPoll = 1;
+            }
+        }
 
         const Json settings = ReadJson(g_dataDir / "config.json");
         try {
@@ -1521,6 +1538,44 @@ void CleanCacheFiles(const fs::path& data) {
     BumpRevision();
 }
 } // namespace
+
+void RefreshServers() {
+    std::lock_guard lock(mutex);
+    if (!state.initialized || g_offline) return;
+    serverPollsLeft = kServerPolls;
+    nextServerPoll = 1;
+}
+
+void PollServers(uint64_t now) {
+    const uint64_t due = nextServerPoll.load();
+    if (!due || now < due) return;
+    std::lock_guard lock(mutex);
+    if (!state.initialized || g_offline || !serverPollsLeft) return;
+    const auto previous = servers;
+    servers.Refresh(ServerPicker::Steam(), serverPollsLeft == kServerPolls, serverPollsLeft == 1);
+    --serverPollsLeft;
+    if (!serverPollsLeft && servers.pending) {
+        servers.pending = false;
+        servers.error = "Сохранённые серверы недоступны. Обнови список или выбери другие города.";
+    }
+    if (!serverPollsLeft) servers.report.measuring = false;
+    nextServerPoll = serverPollsLeft ? now + 1000 : 0;
+    if (previous != servers || serverPollsLeft == kServerPolls - 1) BumpRevision();
+}
+
+void SetServer(const std::string& key) {
+    std::lock_guard lock(mutex);
+    if (!state.initialized || g_offline || !ServerPicker::Valid(key)) return;
+    if (servers.Choose(ServerPicker::Steam(), key)) {
+        try {
+            if (g_dataDir.empty()) throw std::runtime_error("No data directory");
+            SaveJson(g_dataDir / "servers.json", Json{{"choice", key}});
+        } catch (const std::exception&) {
+            servers.error = "Выбор серверов изменён только до перезапуска. Не удалось сохранить настройку.";
+        }
+    }
+    BumpRevision();
+}
 
 void ClearCache() {
     std::lock_guard lock(mutex);
@@ -2069,12 +2124,14 @@ std::string SnapshotJson() {
     AdvancePendingSky();
 
     Snapshot snap;
+    ServerPicker::Controller routes;
     SkyView skyView;
     bool loadingDetails = false;
     uint64_t rev = 0;
     {
         std::lock_guard lock(mutex);
         snap = state;
+        routes = servers;
         skyView = BuildSkyViewLocked();
         loadingDetails = detailLoading;
         rev = Revision();
@@ -2102,6 +2159,14 @@ std::string SnapshotJson() {
     root["downloadTotal"] = snap.downloadTotal;
     root["status"] = snap.status;
     root["error"] = snap.error;
+    auto& network = root["servers"];
+    network = {{"ready", routes.report.ready}, {"measuring", routes.report.measuring},
+               {"choice", routes.choice}, {"active", routes.report.active},
+               {"pending", routes.pending}, {"error", routes.error}, {"nodes", Json::array()}};
+    for (const auto& node : routes.report.nodes) {
+        network["nodes"].push_back({{"code", node.code}, {"city", node.city},
+                                    {"region", node.region}, {"ping", node.ping}});
+    }
 
     Json heroesArr = Json::array();
     for (const auto& h : snap.heroes) {
@@ -2315,6 +2380,10 @@ void Shutdown() {
     g_assetsDir.clear();
     g_dataDir.clear();
     state = Snapshot{};
+    nextServerPoll = 0;
+    serverPollsLeft = 0;
+    ServerPicker::Shutdown();
+    servers = {};
     state.hotkey = VK_F6;
     details.clear();
     heroPortraits.clear();
@@ -2329,6 +2398,7 @@ void Shutdown() {
 
 void MarkProcessTerminating() {
     g_processTerminating.store(true, std::memory_order_release);
+    ServerPicker::MarkProcessTerminating();
     (void)worker.release();
 }
 

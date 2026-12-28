@@ -111,6 +111,9 @@ void Initialize(const std::filesystem::path& assetsDir,
                 bool offline = false);
 void RefreshHeroes();
 void ClearCache();
+void RefreshServers();
+void PollServers(uint64_t now);
+void SetServer(const std::string& key);
 void Browse(int category, int page, const std::string& search = {}, int sort = 0);
 void Details(int mod);
 void DownloadFile(int mod, int file);
